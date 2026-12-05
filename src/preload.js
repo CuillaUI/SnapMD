@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('api', { // 暴露唯一全局 api 对象，页�
   ocrVideo: (rel) => ipcRenderer.invoke('ocr:video', rel), // 视频画面提取文字
   transcribe: (rel) => ipcRenderer.invoke('ocr:transcribe', rel), // 视频语音转写
   translate: (text) => ipcRenderer.invoke('ai:translate', text), // 中英互译
+  clipboardRead: () => ipcRenderer.invoke('clipboard:read-text'), // 读取剪贴板纯文本（右键菜单粘贴）
   listModels: (apiCfg) => ipcRenderer.invoke('ai:listModels', apiCfg), // 获取可用模型列表（下拉框）
   // ---- 界面按钮触发捕获动作 ----
   shot: () => ipcRenderer.send('action:shot'), // 截图按钮

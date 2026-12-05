@@ -162,10 +162,8 @@ body { display: flex; flex-direction: column; } /* 纵向布局：主区在上�
 #repo-link:hover { color: #2563eb; text-decoration: underline; } /* 悬停变蓝下划线 */
 #app-version { justify-self: center; font-variant-numeric: tabular-nums; } /* 中间版本号（等宽数字不跳动） */
 
-/* ---- 提示条与浮动按钮 ---- */
+/* ---- 提示条 ---- */
 #toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: rgba(17,24,39,0.92); color: #fff; padding: 9px 20px; border-radius: 8px; font-size: 13px; z-index: 9900; max-width: 80vw; } /* 底部居中提示 */
 #toast.hidden { display: none; } /* 隐藏态 */
 #toast.error { background: rgba(220,38,38,0.95); } /* 错误红底 */
-#translate-float { position: fixed; z-index: 8000; border: none; background: #2563eb; color: #fff; padding: 5px 12px; border-radius: 6px; font-size: 13px; cursor: pointer; box-shadow: 0 3px 10px rgba(37,99,235,0.4); } /* 浮动翻译按钮 */
-#translate-float.hidden { display: none; } /* 隐藏态 */
 .hidden { display: none; } /* 通用隐藏类 */

@@ -13,7 +13,6 @@ const modalBody = document.getElementById('modal-body'); // 模态内容
 const modalOk = document.getElementById('modal-ok'); // 模态确定按钮
 const modalCancel = document.getElementById('modal-cancel'); // 模态取消按钮
 const toastEl = document.getElementById('toast'); // 提示条
-const floatBtn = document.getElementById('translate-float'); // 浮动翻译按钮
 const docPathEl = document.getElementById('doc-path'); // 文档实际路径显示区（打开文件后显示）
 const docPathValueEl = document.getElementById('doc-path-value'); // 路径文本
 const btnOpenPath = document.getElementById('btn-open-path'); // “打开路径”按钮
@@ -472,7 +471,11 @@ editorWrap.addEventListener('contextmenu', (e) => { // 编辑器右键
     ]);
   } else if (selText) { // 选区菜单
     e.preventDefault(); // 接管
-    showCtxMenu(e.clientX, e.clientY, [{ label: '🌐 中英互译', fn: doTranslate }]); // 翻译项
+    showCtxMenu(e.clientX, e.clientY, [ // 翻译/复制/粘贴三项
+      { label: '🌐 中英互译', fn: doTranslate }, // 翻译项
+      { label: '📋 复制', fn: doCopy }, // 复制选中文本
+      { label: '📥 粘贴', fn: doPaste } // 粘贴剪贴板内容到光标处
+    ]);
   }
 });
 
@@ -521,24 +524,25 @@ async function doTranslate() {
   appendToDoc('\n\n原文：\n' + text + '\n\n> 🌐 译文：' + r.text.replace(/\n/g, '\n> ') + '\n'); // 追加原文与译文引用块（原文保留，避免误覆盖用户内容）
   scheduleSave(); toast('翻译已插入'); // 保存+提示
 }
-// 浮动翻译按钮：选中编辑器内文本时出现
-document.addEventListener('mouseup', (e) => { // 鼠标松开检测选区
-  if (e.target.closest('#translate-float') || e.target.closest('#ctx-menu')) return; // 点按钮/菜单忽略
-  setTimeout(() => { // 等选区稳定
-    try { // 选区可能在延迟期间失效（rangeCount 变 0），必须捕获避免未处理异常
-      const sel = window.getSelection(); // 取选择
-      const text = sel.toString().trim(); // 选中文本
-      if (text && sel.rangeCount > 0 && editorWrap.contains(sel.anchorNode)) { // 编辑器内有有效选区
-        const r = sel.getRangeAt(0).getBoundingClientRect(); // 选区位置
-        floatBtn.style.left = Math.min(r.right + 6, window.innerWidth - 90) + 'px'; // 按钮定位选区右侧
-        floatBtn.style.top = Math.max(4, r.top - 8) + 'px'; // 上方对齐
-        floatBtn.classList.remove('hidden'); // 显示
-      } else floatBtn.classList.add('hidden'); // 无选区隐藏
-    } catch (err) { floatBtn.classList.add('hidden'); } // 选区失效时静默隐藏按钮
-  }, 10); // 10ms 延迟
-});
-floatBtn.addEventListener('mousedown', (e) => e.preventDefault()); // 不抢焦点
-floatBtn.addEventListener('click', () => { floatBtn.classList.add('hidden'); doTranslate(); }); // 点击翻译
+// ---- 选区右键菜单的复制 / 粘贴（不再在划选后弹浮动按钮，入口统一收进右键菜单）----
+// 复制：把当前选区写入系统剪贴板（优先 execCommand 保留原始格式，失败再走 Clipboard API）
+function doCopy() {
+  const text = window.getSelection().toString(); // 取选中文本
+  if (!text) { toast('请先选中要复制的文本', 'error'); return; } // 无选区直接提示
+  let ok = false; // 原生命令结果标记
+  try { ok = document.execCommand('copy'); } catch (err) { ok = false; } // 原生命令失败不抛异常，统一按失败处理
+  if (ok) { toast('已复制'); return; } // 成功提示后结束
+  navigator.clipboard.writeText(text).then(() => toast('已复制')).catch(() => toast('复制失败', 'error')); // 兜底走 Clipboard API
+}
+// 粘贴：读取系统剪贴板文本并插入编辑器光标处（渲染进程读剪贴板受权限限制，统一由主进程提供）
+async function doPaste() {
+  const r = await window.api.clipboardRead(); // 主进程读取剪贴板纯文本
+  if (!r || !r.text) { toast('剪贴板没有文本内容', 'error'); return; } // 空剪贴板提示
+  const before = vditor.getValue().length; // 记录插入前内容长度，用于判断插入是否生效
+  vditor.insertValue(r.text); // 在编辑器光标处插入（菜单项 mousedown 已阻止失焦，光标位置保留）
+  if (vditor.getValue().length === before) { appendToDoc(r.text); } // 光标不在编辑器内导致插入失效时，兜底追加到文档末尾
+  scheduleSave(); toast('已粘贴'); // 保存并提示
+}
 
 // ---- 文件操作（新建/重命名/删除）----
 // 新建 md 文件

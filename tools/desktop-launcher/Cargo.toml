@@ -1,0 +1,8 @@
+[package] # 定义 Rust 包配置
+name = "snapmd-launcher" # 设置启动器包名
+version = "0.1.0" # 设置启动器内部版本
+edition = "2021" # 设置 Rust 语言版本
+
+[[bin]] # 定义可执行目标
+name = "snapmd-launcher" # 设置启动器内部目标名，复制到项目根时再改名为 SnapMD.exe
+path = "src/main.rs" # 指定启动器源码路径

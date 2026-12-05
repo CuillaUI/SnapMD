@@ -2,6 +2,43 @@
 
 本文件记录 SnapMD 的版本变更：v0.24 起逐版详细记录，v0.01 – v0.23 为简表（原 README 版本历史，已移入本文件）。
 
+## v0.37（2026-12-06）
+
+- 2026-12-06 06:55（北京时间）推送 GitHub 前重新生成项目介绍详情：README 头部重写（徽章 / 价值主张 / 快速开始 / 功能一览 / 文档索引），面向仓库访客；修正设置路径 `%APPDATA%\snap-md\settings.json`、目录结构补 `tools/desktop-launcher/`、自检项数更正为 97；HANDOFF 与「使用说明」适用版本同步至 v0.37；`.gitignore` 排除 Rust 编译产物与 `_probe.txt`；版本号叠加至 0.37；改动前镜像备份到 `D:\Programs\_backup\snapmd-pre-github-20261206-0650.tar.gz`（58M，421 条目），`prune_backups.py` 预览确认无超额备份。
+
+## v0.36（2026-12-04）
+
+- 2026-12-04 17:27（北京时间）新增项目根源码启动器 `SnapMD.exe`（用户需求：像 AIReverseProxy 控制台.exe 一样，改代码不用重新打包）：`tools/desktop-launcher/` Rust 小程序编译，双击直接用本地 `node_modules/electron/dist/electron.exe` 拉起项目根源码，改动即时生效；查找顺序支持 `SNAPMD_HOME` / `SNAPMD_ELECTRON` 环境变量、exe 同目录便携结构、`D:\Programs\SnapMD` 固定位置，找不到时落盘 `SnapMD 启动失败.txt` 说明；已注入 `assets/icon.ico` 图标并实测拉起成功
+
+## v0.35（2026-12-04）
+
+- 2026-12-04 15:57（北京时间）托盘与任务栏统一改用 assets/icon.ico（用户指定），窗口 icon 与 Tray 共用 ICON_PATH
+
+### 调整：统一图标为 assets/icon.ico
+- `ICON_PATH` 改指向 `assets/icon.ico`（32×32），托盘图标与任务栏图标统一使用该文件
+- 上一版（v0.34）用的是 `tray.png`（16×16 笔记图标），本轮按用户指定换成 `icon.ico`
+- 涉及文件：`src/main/main.js`
+- 版本号叠加至 0.35
+
+## v0.34（2026-12-03）
+
+### 调整：任务栏图标与系统托盘图标统一
+- 新增常量 `ICON_PATH`（指向 `assets/tray.png`），主窗口 `BrowserWindow.icon` 与 `Tray` 共用同一个图标
+- 此前主窗口未设置图标（`icon: null`），任务栏只能显示打包 exe 的品牌 LOGO，与系统托盘图标不一致；现在两者显示同一个图标
+- 涉及文件：`src/main/main.js`
+- 版本号叠加至 0.34
+
+## v0.33（2026-12-03）
+
+### 调整：划选文字不再弹翻译浮标，改为选区右键菜单
+- 移除选中文本后出现的蓝色「🌐 翻译」浮动按钮（`#translate-float` 元素、样式与 mouseup 定位逻辑一并删除），书写时不再被浮标打扰
+- 选区右键菜单扩展为三项：「🌐 中英互译」/「📋 复制」/「📥 粘贴」
+- 新增「复制」：优先用 `document.execCommand('copy')` 保留原格式，失败时回退 Clipboard API
+- 新增「粘贴」：由主进程新增 IPC `clipboard:read-text` 读取剪贴板（渲染进程读剪贴板受权限限制），插入编辑器光标处；光标不在编辑器内时兜底追加到文档末尾
+- 涉及文件：`src/renderer/index.html`、`src/renderer/style.css`、`src/renderer/app.js`、`src/preload.js`、`src/main/main.js`
+- 文档同步：README、使用说明新增「选中文字：右键菜单」说明，删除浮动按钮用法
+- 版本号叠加至 0.33
+
 ## v0.32（2026-12-02）
 
 ### 调整：项目名改为 SnapMD

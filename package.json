@@ -1,6 +1,6 @@
 {
   "name": "snap-md",
-  "version": "0.32",
+  "version": "0.37",
   "description": "Markdown 笔记本：全局快捷键截图/区域录屏/网页剪藏，OCR 提取文字，中英翻译，语音转写",
   "main": "src/main/main.js",
   "scripts": {

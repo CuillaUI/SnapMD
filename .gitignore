@@ -19,3 +19,7 @@ CON
 demo-notes/
 # 教程目录（含视频）：本地保留，不进仓库
 教程/
+# Rust 启动器编译中间产物：源码可重建，pdb/exe 二进制不入库
+tools/desktop-launcher/target/
+# 本地探针临时文件
+_probe.txt

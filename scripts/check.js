@@ -228,6 +228,14 @@ const vidRel = store.classifyFilePath('视频'); // 视频分类落点
 assert(vidRel.startsWith('分类/视频/'), '视频分类落点独立'); // 断言分离
 assert(fs.existsSync(store.absNotebook(vidRel)) && fs.existsSync(store.absNotebook(imgRel)), '不同形态各自成文件'); // 断言互不覆盖
 
+// ---- 12. 选区右键菜单（v0.33：划选不再弹浮标，翻译/复制/粘贴收进右键菜单）----
+console.log('[12] 选区右键菜单'); // 分组标题
+const htmlSrc = fs.readFileSync(path.join(projRoot, 'src', 'renderer', 'index.html'), 'utf-8'); // 主界面结构源码（appSrc/mainSrc 复用前面的读取结果）
+const preloadSrc = fs.readFileSync(path.join(projRoot, 'src', 'preload.js'), 'utf-8'); // 预加载桥源码
+assert(/中英互译/.test(appSrc) && /📋 复制/.test(appSrc) && /📥 粘贴/.test(appSrc), '选区右键菜单含 翻译/复制/粘贴 三项'); // 菜单三项齐备
+assert(!/translate-float/.test(htmlSrc) && !/translate-float/.test(appSrc), '划选文字不再出现浮动翻译按钮'); // 浮标元素与定位逻辑均已移除
+assert(/clipboard:read-text/.test(mainSrc) && /clipboardRead/.test(preloadSrc) && /clipboardRead/.test(appSrc), '粘贴链路完整（主进程 IPC + preload 暴露 + 渲染层调用）'); // 剪贴板读取链路完整
+
 // ---- 11. Windows OCR 实测（PowerShell System.Drawing 生成含中英文的测试图）----
 console.log('[11] Windows OCR 实测'); // 分组标题
 const testImg = path.join(tmp, 'ocr-test.png'); // 测试图路径

@@ -1,7 +1,7 @@
 // main.js —— SnapMD 主进程入口：窗口/托盘/全局快捷键/IPC 路由/捕获内容插入笔记本
 const path = require('path'); // 路径模块：页面定位与相对路径计算
 const fs = require('fs'); // 文件系统：读取托盘图标
-const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, dialog, nativeImage, screen, shell } = require('electron'); // electron 核心对象（screen 悬浮条定位、shell 打开外链）
+const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, dialog, nativeImage, screen, shell, clipboard } = require('electron'); // electron 核心对象（screen 悬浮条定位、shell 打开外链、clipboard 读剪贴板）
 const settings = require('./settings'); // 设置持久化
 const store = require('./store'); // 笔记本文件管理
 const classify = require('./classify'); // 内容分类引擎（形态 + 主题）
@@ -13,6 +13,7 @@ const ai = require('./ai'); // 翻译与语音转写
 
 let mainWindow = null; // 主窗口引用
 let tray = null; // 托盘图标引用
+const ICON_PATH = path.join(__dirname, '..', '..', 'assets', 'icon.ico'); // 托盘与任务栏共用图标，保证任务栏显示与系统托盘一致
 let currentFile = ''; // 渲染层当前打开的 md 文件（相对路径），捕获内容默认插入这里
 let quitting = false; // 是否真正退出（区分"关闭=隐藏到托盘"）
 const shortcutStatus = {}; // 各全局快捷键的注册结果：{截图键: {accel, ok, disabled}}，供界面显示占用状态
@@ -301,7 +302,7 @@ function createWindow() {
     minWidth: 900, minHeight: 600, // 最小尺寸
     frame: false, // 无边框：标题栏由界面自绘，去掉软件名与 LOGO（只留三个控制按钮）
     title: '', // 无边框下不显示系统标题
-    icon: null, // 不带窗口图标
+    icon: ICON_PATH, // 窗口图标与系统托盘共用同一个图标，任务栏显示一致
     show: false, // 先隐藏，就绪后再显示避免白屏闪烁
     webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), contextIsolation: true, nodeIntegration: false } // 安全配置：隔离上下文，只经 preload 暴露 API
   });
@@ -327,8 +328,7 @@ function createWindow() {
 
 // 创建托盘图标与菜单
 function createTray() {
-  const iconPath = path.join(__dirname, '..', '..', 'assets', 'tray.png'); // 托盘图标路径（改回最初的笔记图标，界面 LOGO 不动）
-  const img = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty(); // 读图标，缺失兜底空图
+  const img = fs.existsSync(ICON_PATH) ? nativeImage.createFromPath(ICON_PATH) : nativeImage.createEmpty(); // 读取共用图标，缺失兜底空图
   tray = new Tray(img); // 创建托盘
   tray.setToolTip('SnapMD —— Markdown 笔记本'); // 悬停提示
   const menu = Menu.buildFromTemplate([ // 托盘右键菜单
@@ -455,6 +455,8 @@ function registerIpc() {
   ipcMain.handle('store:trash', (e, rel) => store.trash(rel)); // 删除（回收站）
   ipcMain.handle('store:move', (e, src, destDir) => store.move(src, destDir)); // 拖动移动
   ipcMain.on('app:setCurrentFile', (e, rel) => { currentFile = rel || ''; }); // 渲染层同步当前打开文件
+  // 读取系统剪贴板纯文本（渲染进程读剪贴板受 Chromium 权限限制，统一由主进程提供，右键菜单粘贴用）
+  ipcMain.handle('clipboard:read-text', () => ({ text: clipboard.readText() })); // 返回 {text} 便于渲染端直接判空
   // ---- 目录选择对话框 ----
   ipcMain.handle('dialog:pickDir', async () => { // 设置页选择笔记本目录
     const r = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] }); // 打开目录选择
