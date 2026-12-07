@@ -1,3 +1,12 @@
+---
+version: 1.37.1
+display_name: SnapMD
+display_name_en: SnapMD
+description_zh: Windows 桌面 Markdown 笔记本：随手捕获，即刻落盘。支持截图、区域录屏、网页剪藏一键进入当前 Markdown；图片/视频离线 OCR 提取文字；选中文字中英互译；数据纯 .md 文件 + assets/ 附件，无数据库、无私有格式。
+description_en: Windows desktop Markdown note-taking app: capture on the fly, save instantly. Screenshot, region screen recording, and web clipping one-click into current Markdown; image/video offline OCR text extraction; Chinese-English translation of selected text; pure .md files + assets/ attachments, no database, no proprietary format.
+author: CuillaUI
+homepage: https://cuillaui.github.io/
+---
 # 更新日志
 
 本文件记录 SnapMD 的版本变更：v0.24 起逐版详细记录，v0.01 – v0.23 为简表（原 README 版本历史，已移入本文件）。
@@ -123,3 +132,6 @@
 - **0.03** 最小化悬浮条（打开/截图/录屏/剪藏）；捕获后自动恢复主窗口
 - **0.02** 打包 exe；双击启动；数据目录改为 文档\MakenoteMD
 - **0.01** 首版：截图 / 录屏 / 剪藏 / OCR / 翻译 / 转写 / 文件树
+
+## 1.37.1 · 2026-12-07 · 元数据补全
+- 2026-12-07 08:53(北京时间) 全局统一给所有自制项目补全 SKILL.md/README.md/CHANGELOG.md/HANDOFF.md/INSTALL.md/PIPELINE.md/PUBLISHING.md/VERSION/version.json 的 version、display_name、display_name_en、description_zh、description_en 五个字段；版本号按全局规则 0.37 → 1.37.1。

@@ -1,3 +1,12 @@
+---
+version: 1.37.1
+display_name: SnapMD
+display_name_en: SnapMD
+description_zh: Windows 桌面 Markdown 笔记本：随手捕获，即刻落盘。支持截图、区域录屏、网页剪藏一键进入当前 Markdown；图片/视频离线 OCR 提取文字；选中文字中英互译；数据纯 .md 文件 + assets/ 附件，无数据库、无私有格式。
+description_en: Windows desktop Markdown note-taking app: capture on the fly, save instantly. Screenshot, region screen recording, and web clipping one-click into current Markdown; image/video offline OCR text extraction; Chinese-English translation of selected text; pure .md files + assets/ attachments, no database, no proprietary format.
+author: CuillaUI
+homepage: https://cuillaui.github.io/
+---
 # Handoff — SnapMD
 
 本文件记录跨会话交接信息，配合 README.md（使用说明）与 CHANGELOG.md（版本变更）使用。
