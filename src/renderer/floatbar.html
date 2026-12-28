@@ -1,98 +1,69 @@
-<!DOCTYPE html> <!-- HTML5 文档声明 -->
-<html lang="zh-CN"> <!-- 中文页面 -->
-<head> <!-- 头部 -->
-  <meta charset="UTF-8"> <!-- UTF-8 编码 -->
-  <title>悬浮条</title> <!-- 页面标题 -->
-  <style> /* 内联样式：玻璃停靠栏（只放图标，悬停放大 + 名称提示 + 边缘流光 + 聚光跟随） */
-    * { margin: 0; padding: 0; box-sizing: border-box; } /* 全局重置 */
-    html, body { background: transparent; overflow: hidden; user-select: none; } /* 透明背景无滚动 */
-    /* ---- 停靠栏容器：玻璃质感 ---- */
-    #dock { position: fixed; left: 8px; right: 8px; bottom: 4px; height: 46px; border-radius: 18px; /* 底部留 4px 作为贴边隐藏时露出的细条 */
-      background: linear-gradient(145deg, rgba(255,255,255,0.20), rgba(255,255,255,0.05)), rgba(18,20,26,0.62); /* 玻璃渐变叠加半透明深底 */
-      border: 1px solid rgba(255,255,255,0.20); /* 玻璃高光边 */
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.34), inset 0 -1px 0 rgba(0,0,0,0.24), 0 8px 28px rgba(0,0,0,0.42); /* 内高光 + 外投影 */
-      backdrop-filter: blur(22px) saturate(180%); -webkit-backdrop-filter: blur(22px) saturate(180%); /* 毛玻璃模糊（桌面见底时生效） */
-      display: flex; align-items: center; justify-content: center; gap: 6px; /* 图标横向居中排列 */
-      overflow: hidden; /* 裁掉流光溢出 */
-    }
-    /* ---- 边缘流光：沿边框循环转动的一道光 ---- */
-    #dock::before { content: ''; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; /* 覆盖层不拦截鼠标 */
-      background: conic-gradient(from var(--flow-angle), transparent 0deg, transparent 250deg, rgba(140,220,255,0.85) 300deg, rgba(180,160,255,0.85) 330deg, transparent 360deg); /* 锥形渐变形成一段流光 */
-      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); /* 仅保留边框区域 */
-      -webkit-mask-composite: xor; mask-composite: exclude; /* 挖掉内部，只留 1px 描边 */
-      padding: 1px; /* 描边宽度 */
-      animation: flowSpin 3.4s linear infinite; /* 循环转动 */
-    }
-    @property --flow-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; } /* 可动画的角度自定义属性 */
-    @keyframes flowSpin { to { --flow-angle: 360deg; } } /* 旋转一周 */
-    /* ---- 聚光跟随：柔光跟着鼠标照亮卡片边缘 ---- */
-    #spot { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .25s; /* 默认隐藏，悬停淡入 */
-      background: radial-gradient(120px circle at var(--mx, 50%) var(--my, 50%), rgba(150,215,255,0.30), rgba(150,215,255,0.06) 45%, transparent 70%); /* 跟随光斑 */
-      mix-blend-mode: screen; /* 叠亮，营造照亮感 */
-    }
-    #dock:hover #spot { opacity: 1; } /* 悬停 / 划过时显示聚光 */
-    /* ---- 图标按钮 ---- */
-    .tool { position: relative; width: 38px; height: 38px; border: none; border-radius: 12px; background: transparent; cursor: pointer; /* 透明按钮，仅图标可见 */
-      display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,0.88); /* 图标颜色 */
-      transition: transform .28s cubic-bezier(.34,1.56,.64,1), background .2s, color .2s; /* 放大带回弹 */
-      transform-origin: center bottom; /* 以底部为基准放大，像从停靠栏长出 */
-    }
-    .tool svg { width: 21px; height: 21px; display: block; pointer-events: none; } /* 图标尺寸，不拦截鼠标 */
-    .tool:hover, .tool.hot { transform: scale(1.22) translateY(-4px); background: rgba(255,255,255,0.14); color: #fff; } /* 当前图标放大上浮 */
-    .tool.near { transform: scale(1.09) translateY(-1.5px); } /* 相邻图标跟随放大 */
-    .tool:active { transform: scale(1.05) translateY(-1px); } /* 按下微缩，增强反馈 */
-    /* ---- 名称提示：悬停时在图标上方出现的玻璃小胶囊 ---- */
-    .tool::after { content: attr(data-label); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%) translateY(4px); /* 居中贴在上方 */
-      padding: 4px 9px; border-radius: 8px; white-space: nowrap; font: 12px/1.2 "Microsoft YaHei", sans-serif; /* 小号中文字体 */
-      color: rgba(255,255,255,0.96); background: rgba(22,24,30,0.88); border: 1px solid rgba(255,255,255,0.20); /* 深色玻璃气泡 */
-      box-shadow: 0 4px 14px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.22); /* 投影与内高光 */
-      opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; /* 淡入淡出 */
-    }
-    .tool:hover::after, .tool.hot::after { opacity: 1; transform: translateX(-50%) translateY(0); } /* 悬停显示名称 */
-  </style> <!-- 样式结束 -->
-</head> <!-- 头部结束 -->
-<body> <!-- 身体 -->
-  <div id="dock"> <!-- 玻璃停靠栏 -->
-    <div id="spot"></div> <!-- 聚光跟随层 -->
-    <button class="tool" id="open" data-label="打开主窗口" title="打开主窗口"> <!-- 恢复主窗口 -->
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18"/><path d="M8 4V9"/></svg> <!-- 窗口图标 -->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>悬浮条</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { background: transparent; overflow: hidden; user-select: none; }
+    #dock { position: fixed; left: 8px; right: 8px; bottom: 4px; height: 46px; border-radius: 18px;
+      background: linear-gradient(145deg, rgba(255,255,255,0.20), rgba(255,255,255,0.05)), rgba(18,20,26,0.62);
+      border: 1px solid rgba(255,255,255,0.20);
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.34), inset 0 -1px 0 rgba(0,0,0,0.24), 0 8px 28px rgba(0,0,0,0.42);
+      backdrop-filter: blur(22px) saturate(180%); -webkit-backdrop-filter: blur(22px) saturate(180%);
+      display: flex; align-items: center; justify-content: center; gap: 6px; overflow: hidden; }
+    #dock::before { content: ''; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none;
+      background: conic-gradient(from var(--flow-angle), transparent 0deg, transparent 250deg, rgba(140,220,255,0.85) 300deg, rgba(180,160,255,0.85) 330deg, transparent 360deg);
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; padding: 1px;
+      animation: flowSpin 3.4s linear infinite; }
+    @property --flow-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+    @keyframes flowSpin { to { --flow-angle: 360deg; } }
+    #spot { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .25s;
+      background: radial-gradient(120px circle at var(--mx, 50%) var(--my, 50%), rgba(150,215,255,0.30), rgba(150,215,255,0.06) 45%, transparent 70%); mix-blend-mode: screen; }
+    #dock:hover #spot { opacity: 1; }
+    .tool { position: relative; width: 38px; height: 38px; border: none; border-radius: 12px; background: transparent; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,0.88);
+      transition: transform .28s cubic-bezier(.34,1.56,.64,1), background .2s, color .2s; transform-origin: center bottom; }
+    .tool svg { width: 21px; height: 21px; display: block; pointer-events: none; }
+    .tool:hover, .tool.hot { transform: scale(1.22) translateY(-4px); background: rgba(255,255,255,0.14); color: #fff; }
+    .tool.near { transform: scale(1.09) translateY(-1.5px); }
+    .tool:active { transform: scale(1.05) translateY(-1px); }
+    .tool::after { content: attr(data-label); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%) translateY(4px);
+      padding: 4px 9px; border-radius: 8px; white-space: nowrap; font: 12px/1.2 "Microsoft YaHei", sans-serif;
+      color: rgba(255,255,255,0.96); background: rgba(22,24,30,0.88); border: 1px solid rgba(255,255,255,0.20);
+      box-shadow: 0 4px 14px rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.22); opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s; }
+    .tool:hover::after, .tool.hot::after { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <div id="dock">
+    <div id="spot"></div>
+    <button class="tool" id="open" data-label="打开主窗口" title="打开主窗口">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18"/><path d="M8 4V9"/></svg>
     </button>
-    <button class="tool" id="shot" data-label="区域截图" title="区域截图"> <!-- 截图 -->
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h2.5L8 5.5h8L17.5 8H20a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 8Z"/><circle cx="12" cy="13.5" r="3.4"/></svg> <!-- 相机图标 -->
+    <button class="tool" id="shot" data-label="区域截图" title="区域截图">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h2.5L8 5.5h8L17.5 8H20a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 8Z"/><circle cx="12" cy="13.5" r="3.4"/></svg>
     </button>
-    <button class="tool" id="record" data-label="区域录屏" title="区域录屏"> <!-- 录屏 -->
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5 21 7.5v9l-5.5-3Z"/></svg> <!-- 摄像机图标 -->
+    <button class="tool" id="record" data-label="区域录屏" title="区域录屏">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="13" height="12" rx="2.5"/><path d="M15.5 10.5 21 7.5v9l-5.5-3Z"/></svg>
     </button>
-    <button class="tool" id="clip" data-label="网页剪藏" title="网页剪藏"> <!-- 剪藏 -->
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4V2.8h6V4"/><path d="M8.5 10h7"/><path d="M8.5 14h5"/></svg> <!-- 剪贴板图标 -->
+    <button class="tool" id="clip" data-label="网页剪藏" title="网页剪藏">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4V2.8h6V4"/><path d="M8.5 10h7"/><path d="M8.5 14h5"/></svg>
     </button>
-  </div> <!-- 容器结束 -->
-  <script> /* 停靠栏交互：悬停放大邻居 + 聚光跟随 + 四个动作 */
-    const dock = document.getElementById('dock'); /* 停靠栏 */
-    const tools = [...dock.querySelectorAll('.tool')]; /* 所有图标按钮 */
-    // 悬停时当前图标放大、左右邻居跟随放大（音乐停靠栏效果）
-    dock.addEventListener('pointermove', (e) => {
-      const rect = dock.getBoundingClientRect(); /* 停靠栏位置 */
-      dock.style.setProperty('--mx', (e.clientX - rect.left) + 'px'); /* 聚光横向位置 */
-      dock.style.setProperty('--my', (e.clientY - rect.top) + 'px'); /* 聚光纵向位置 */
-    });
-    for (const btn of tools) {
-      btn.addEventListener('pointerenter', () => { /* 指针进入某个图标 */
-        const i = tools.indexOf(btn); /* 当前索引 */
-        tools.forEach((t, j) => { /* 逐个设置状态 */
-          t.classList.toggle('hot', j === i); /* 当前图标 */
-          t.classList.toggle('near', Math.abs(j - i) === 1); /* 左右相邻 */
-        });
-      });
-    }
-    dock.addEventListener('pointerleave', () => { /* 移出整个停靠栏，复位 */
-      tools.forEach((t) => { t.classList.remove('hot'); t.classList.remove('near'); }); /* 清空放大状态 */
-    });
-    // 四个动作（与主进程 IPC 对接）
-    document.getElementById('open').addEventListener('click', () => window.api.openWindow()); /* 打开=恢复主窗口 */
-    document.getElementById('shot').addEventListener('click', () => window.api.shot()); /* 截图 */
-    document.getElementById('record').addEventListener('click', () => window.api.record()); /* 录屏 */
-    document.getElementById('clip').addEventListener('click', () => window.api.clip()); /* 剪藏 */
-  </script> <!-- 逻辑结束 -->
-</body> <!-- 身体结束 -->
-</html> <!-- 文档结束 -->
+    <button class="tool" id="longshot" data-label="长截图" title="长截图（网页整页）">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="14" rx="2"/><path d="M8 7.5h8"/><path d="M8 10.5h5"/><path d="M12 17.5v3.5"/><path d="M9.5 19 12 21.5 14.5 19"/></svg>
+    </button>
+  </div>
+  <script>
+    const dock = document.getElementById('dock'), tools = [...dock.querySelectorAll('.tool')];
+    dock.addEventListener('pointermove', (e) => { const rect = dock.getBoundingClientRect(); dock.style.setProperty('--mx', (e.clientX - rect.left) + 'px'); dock.style.setProperty('--my', (e.clientY - rect.top) + 'px'); });
+    for (const btn of tools) btn.addEventListener('pointerenter', () => { const i = tools.indexOf(btn); tools.forEach((t, j) => { t.classList.toggle('hot', j === i); t.classList.toggle('near', Math.abs(j - i) === 1); }); });
+    dock.addEventListener('pointerleave', () => { tools.forEach((t) => { t.classList.remove('hot'); t.classList.remove('near'); }); });
+    document.getElementById('open').addEventListener('click', () => window.api.openWindow());
+    document.getElementById('shot').addEventListener('click', () => window.api.shot());
+    document.getElementById('record').addEventListener('click', () => window.api.record());
+    document.getElementById('clip').addEventListener('click', () => window.api.clip());
+    document.getElementById('longshot').addEventListener('click', () => window.api.longshot());
+  </script>
+</body>
+</html>

@@ -23,3 +23,27 @@ demo-notes/
 tools/desktop-launcher/target/
 # 本地探针临时文件
 _probe.txt
+
+# 鸿蒙移植工程：本地独立工程，不随 Electron 主仓入库
+SnapMD-harmony/
+# 安卓 / Tauri 移植工程：本地独立工程（含编译产物），不随主仓入库
+SnapMD-android/
+SnapMD-tauri/
+# 签名材料：含私钥 .p12，绝不入库
+signing/
+# 商店素材与截图：本地保留，不入库
+store-assets/
+闪记笔记-商店截图/
+# 隐私政策网页版源文件（发行包只用根目录 隐私政策.md）
+privacy/
+# NSIS 脚本由 build-win-exe.js 每次生成（含本机绝对路径），不入库
+scripts/installer.nsi
+# 内部文档：含本机路径或上架操作细节，不入库（发行包同样排除）
+鸿蒙移植规划.md
+应用市场上架清单.md
+AGC隐私政策填写参考.md
+应用介绍.md
+鸿蒙使用说明.md
+# CHANGELOG / Handoff 只留本机自用，不进公开仓库（2026-12-29 铁律六.8）
+/CHANGELOG.md
+/HANDOFF.md

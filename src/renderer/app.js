@@ -1,674 +1,807 @@
-// app.js —— SnapMD 主界面逻辑：文件树管理、Vditor 所见即所得编辑、右键菜单、OCR/翻译交互、设置页
-/* global Vditor */ // 声明全局 Vditor（由 index.html 的 script 标签引入）
+// app.js —— 主界面：文件树 + Vditor 编辑 + 右键菜单 + OCR/翻译 + 设置页
+/* global Vditor */
+const treeEl = document.getElementById('tree');
+const editorWrap = document.getElementById('editor-wrap');
+const currentNameEl = document.getElementById('current-name');
+const saveStateEl = document.getElementById('save-state');
+const ctxMenu = document.getElementById('ctx-menu');
+const modalMask = document.getElementById('modal-mask');
+const modalTitle = document.getElementById('modal-title');
+const modalBody = document.getElementById('modal-body');
+const modalOk = document.getElementById('modal-ok');
+const modalCancel = document.getElementById('modal-cancel');
+const toastEl = document.getElementById('toast');
+const docPathEl = document.getElementById('doc-path');
+const docPathValueEl = document.getElementById('doc-path-value');
+const btnOpenPath = document.getElementById('btn-open-path');
 
-// ---- DOM 引用 ----
-const treeEl = document.getElementById('tree'); // 文件树容器
-const editorWrap = document.getElementById('editor-wrap'); // 编辑器容器
-const currentNameEl = document.getElementById('current-name'); // 当前文件名显示
-const saveStateEl = document.getElementById('save-state'); // 保存状态显示
-const ctxMenu = document.getElementById('ctx-menu'); // 右键菜单
-const modalMask = document.getElementById('modal-mask'); // 模态遮罩
-const modalTitle = document.getElementById('modal-title'); // 模态标题
-const modalBody = document.getElementById('modal-body'); // 模态内容
-const modalOk = document.getElementById('modal-ok'); // 模态确定按钮
-const modalCancel = document.getElementById('modal-cancel'); // 模态取消按钮
-const toastEl = document.getElementById('toast'); // 提示条
-const docPathEl = document.getElementById('doc-path'); // 文档实际路径显示区（打开文件后显示）
-const docPathValueEl = document.getElementById('doc-path-value'); // 路径文本
-const btnOpenPath = document.getElementById('btn-open-path'); // “打开路径”按钮
+let info = null, docAbsPath = '', vditor = null, vditorReady = false, readyResolve = null;
+const readyPromise = new Promise((r) => { readyResolve = r; });
+let currentFile = '', expanded = new Set(), saveTimer = null, toastTimer = null, lastInsertFailed = false;
+const multiSel = new Set(); // 多选中的相对路径（Shift 区间选择）
+let selAnchor = ''; // 区间选的起点
+let modalOkCb = null, promptResolve = null, browseInfo = null, phoneMode = false, treeInd = null;
+let mirrorCan = false; // 镜像目录（手机端文件夹）当前是否可写：两端都开启同步才 true
+const baseEl = document.createElement('base');
+document.head.appendChild(baseEl);
 
-// ---- 全局状态 ----
-let info = null; // 应用信息（appRoot/notebookDir/version）
-let docAbsPath = ''; // 当前打开文件的本地实际绝对路径（用于“打开路径”定位资源管理器）
-let vditor = null; // Vditor 编辑器实例
-let vditorReady = false; // 编辑器是否初始化完成
-let readyResolve = null; // 就绪 Promise 的 resolve
-const readyPromise = new Promise((r) => { readyResolve = r; }); // 编辑器就绪信号
-let currentFile = ''; // 当前打开的 md 文件（相对笔记本根目录）
-let expanded = new Set(); // 展开的文件夹集合
-let saveTimer = null; // 保存防抖定时器
-let toastTimer = null; // 提示条定时器
-let modalOkCb = null; // 当前模态确定回调
-let promptResolve = null; // 输入模态的 Promise resolve
-
-// base 元素：让 md 中的相对路径（assets/...）按当前文件所在目录解析
-const baseEl = document.createElement('base'); // 创建 base 标签
-document.head.appendChild(baseEl); // 挂到 head
-
-// ---- 路径工具 ----
-// 当前文件所在目录（相对根目录，根目录为空串）
-function currentDir() { return currentFile.includes('/') ? currentFile.slice(0, currentFile.lastIndexOf('/')) : ''; } // 截取目录部分
-// 把相对 md 目录的路径解析为相对根目录的路径（处理 ../ 与 .）
+function currentDir() { return currentFile.includes('/') ? currentFile.slice(0, currentFile.lastIndexOf('/')) : ''; }
 function resolveRel(baseDir, p) {
-  if (/^(https?:|file:|data:)/i.test(p)) return null; // 远程/data 路径无法映射到本地文件
-  const parts = (baseDir ? baseDir.split('/') : []).concat(p.split('/')); // 拼接基础目录与相对路径
-  const out = []; // 规范化栈
-  for (const seg of parts) { // 逐段处理
-    if (seg === '..') out.pop(); // 上级目录弹栈
-    else if (seg && seg !== '.') out.push(seg); // 有效段入栈
-  }
-  return out.join('/'); // 拼回相对路径
+  if (/^(https?:|file:|data:)/i.test(p)) return null;
+  const parts = (baseDir ? baseDir.split('/') : []).concat(p.split('/'));
+  const out = [];
+  for (const seg of parts) { if (seg === '..') out.pop(); else if (seg && seg !== '.') out.push(seg); }
+  return out.join('/');
 }
-// 把根目录相对路径换算为相对某个 md 目录的路径（插入资产引用时用）
 function relFromRoot(rootRel, baseDir) {
-  const a = baseDir ? baseDir.split('/') : []; // 基础目录段
-  const b = rootRel.split('/'); // 目标路径段
-  let i = 0; // 公共前缀长度
-  while (i < a.length && i < b.length && a[i] === b[i]) i++; // 求公共前缀
-  return '../'.repeat(a.length - i) + b.slice(i).join('/'); // 回退剩余层数+目标剩余段
+  const a = baseDir ? baseDir.split('/') : [], b = rootRel.split('/');
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return '../'.repeat(a.length - i) + b.slice(i).join('/');
 }
-// HTML 转义（模态框填充用户输入防注入）
-function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); } // 转义四个关键字符
-// 更新 base href 指向当前 md 所在目录的 file URL
+function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function updateBase() {
-  const dir = currentDir(); // 当前目录
-  const abs = info.notebookDir + (dir ? '\\' + dir.replace(/\//g, '\\') : ''); // 拼绝对路径
-  baseEl.href = 'file:///' + abs.replace(/\\/g, '/') + '/'; // 转 file URL 并设 base
+  const dir = currentDir();
+  const abs = info.notebookDir + (dir ? '\\' + dir.replace(/\//g, '\\') : '');
+  baseEl.href = 'file:///' + abs.replace(/\\/g, '/') + '/';
 }
-
-// ---- 提示条 ----
 function toast(msg, kind) {
-  toastEl.textContent = msg; // 设置文案
-  toastEl.className = kind === 'error' ? 'error' : ''; // 错误红底
-  clearTimeout(toastTimer); // 清旧定时器
-  toastTimer = setTimeout(() => { toastEl.className = 'hidden'; }, kind === 'error' ? 6000 : 3000); // 错误显示更久
+  toastEl.textContent = msg;
+  toastEl.className = kind === 'error' ? 'error' : '';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.className = 'hidden'; }, kind === 'error' ? 6000 : 3000);
 }
 
-// ---- 文件树 ----
-// 刷新整棵树（小规模笔记本全量重绘最简单可靠）
 async function refreshTree() {
-  browseInfo = await window.api.browseRoots(); // 拉取当前根信息（笔记库/外部目录）
-  updateBrowseBar(); // 更新浏览模式提示条
-  if (classifyMode) { await renderClassifyView(); return; } // 分类视图另行渲染
-  const nodes = await window.api.tree(); // 拉取目录树
-  treeEl.innerHTML = ''; // 清空
-  await renderRecentFolders(); // 最近打开的外部文件夹（置顶分组，点击直达）
-  treeEl.appendChild(renderNodes(nodes)); // 渲染根层
-  markActive(); // 高亮当前文件
+  browseInfo = await window.api.browseRoots();
+  try { const ms = await window.api.syncMirrorState(); mirrorCan = !!ms.can; } catch (e) { mirrorCan = false; } // 刷新镜像可写状态
+  updateBrowseBar();
+  if (phoneMode) { await renderPhoneView(); return; }
+  const all = await window.api.tree();
+  const nodes = all.filter((n) => !(n.type === 'dir' && n.rel === '手机端')); // 手机端镜像目录不在普通树里直接显示
+  treeEl.innerHTML = '';
+  await renderRecentFolders();
+  treeEl.appendChild(renderNodes(nodes));
+  markActive();
 }
-// 渲染「最近打开」分组：历史外部文件夹列表（主进程已过滤掉不存在的目录）
 async function renderRecentFolders() {
-  const list = await window.api.recentFolders(); // 读仍存在的历史路径（最新在前）
-  if (!list.length) return; // 无历史不渲染
-  const box = document.createElement('div'); // 分组容器
-  const head = document.createElement('div'); // 分组标题
-  head.className = 'cls-head'; // 复用分类视图的标题样式
-  head.textContent = '🕘 最近打开'; // 标题文案
-  box.appendChild(head); // 标题入容器
-  for (const dir of list) { // 每个历史路径一行
-    const row = document.createElement('div'); // 行元素
-    row.className = 'tree-item recent-item'; // 复用节点行样式 + 历史项弱化色
-    row.title = dir; // 悬停显示完整路径
-    const arrow = document.createElement('span'); // 箭头占位（对齐普通节点）
-    arrow.className = 'arrow'; // 样式
-    const icon = document.createElement('span'); // 图标
-    icon.className = 'ticon'; // 样式
-    icon.textContent = '📂'; // 文件夹图标
-    const name = document.createElement('span'); // 名称
-    name.className = 'tname'; // 样式
-    name.textContent = dir.split(/[\\/]/).pop(); // 只显示文件夹名（完整路径在悬停提示里）
-    row.append(arrow, icon, name); // 组装行
-    row.addEventListener('click', async () => { // 点击直接打开该外部文件夹
-      const r = await window.api.openRecent(dir); // 主进程切换浏览根并置顶该记录
-      if (!r.ok) { toast('打开失败（目录可能已删除）：' + r.error, 'error'); await refreshTree(); return; } // 失败提示并刷新（失效项自动消失）
-      classifyMode = false; // 退出分类视图
-      browseInfo = r.roots; // 记录新根
-      clearEditor(); // 清空编辑器（旧文件不在新目录里）
-      await refreshTree(); // 渲染新目录的文件树
+  const list = await window.api.recentFolders();
+  if (!list.length) return;
+  const box = document.createElement('div');
+  const head = document.createElement('div');
+  head.className = 'cls-head'; head.textContent = '🕘 最近打开';
+  box.appendChild(head);
+  for (const dir of list) {
+    const row = document.createElement('div');
+    row.className = 'tree-item recent-item'; row.title = dir;
+    const arrow = document.createElement('span'); arrow.className = 'arrow';
+    const icon = document.createElement('span'); icon.className = 'ticon'; icon.textContent = '📂';
+    const name = document.createElement('span'); name.className = 'tname'; name.textContent = dir.split(/[\\/]/).pop();
+    row.append(arrow, icon, name);
+    row.addEventListener('click', async () => {
+      const r = await window.api.openRecent(dir);
+      if (!r.ok) { toast('打开失败（目录可能已删除）：' + r.error, 'error'); await refreshTree(); return; }
+      phoneMode = false; browseInfo = r.roots; clearEditor(); await refreshTree();
     });
-    box.appendChild(row); // 行入分组
+    box.appendChild(row);
   }
-  treeEl.appendChild(box); // 分组入树容器（在文件树之前）
+  treeEl.appendChild(box);
 }
-// ---- 本地文件夹浏览 / 自动分类视图状态 ----
-let browseInfo = null; // {notebook, browse, isExternal}
-let classifyMode = false; // 是否处于自动分类视图
-// 更新侧栏顶部提示条：外部文件夹 / 分类视图 各自提示与“返回”
 function updateBrowseBar() {
-  const bar = document.getElementById('browse-bar'); // 提示条
-  const label = document.getElementById('browse-label'); // 文本
-  const back = document.getElementById('btn-browse-back'); // 返回按钮
-  if (classifyMode) { // 分类视图
-    label.textContent = '🗂 自动分类视图（仅视图分组，不移动、不改名任何文件）'; // 说明不改文件
-    back.textContent = '返回文件视图'; // 按钮文案
-    bar.classList.remove('hidden'); // 显示
-    return; // 结束
-  }
-  if (browseInfo && browseInfo.isExternal) { // 外部文件夹
-    label.textContent = '📂 正在浏览：' + browseInfo.browse; // 显示路径
-    back.textContent = '返回我的笔记'; // 按钮文案
-    bar.classList.remove('hidden'); // 显示
-    return; // 结束
-  }
-  bar.classList.add('hidden'); // 普通笔记本模式不显示
+  const bar = document.getElementById('browse-bar'), label = document.getElementById('browse-label'), back = document.getElementById('btn-browse-back');
+  if (phoneMode) { label.textContent = '📱 手机端文件夹（同步接收的文件）'; back.textContent = '返回文件视图'; bar.classList.remove('hidden'); return; }
+  if (browseInfo && browseInfo.isExternal) { label.textContent = '📂 正在浏览：' + browseInfo.browse; back.textContent = '返回我的笔记'; bar.classList.remove('hidden'); return; }
+  bar.classList.add('hidden');
 }
-// 渲染自动分类视图：按【内容主题】分组（提示词/编程代码/股票理财/娱乐新闻/学习考试…），每项标注形态
-async function renderClassifyView() {
-  treeEl.innerHTML = '<div class="cls-head">正在分析内容主题…（配置了 API 密钥时会用 AI 判断）</div>'; // 进行中提示
-  const r = await window.api.classifyScan(); // 扫描并按内容主题分类
-  treeEl.innerHTML = ''; // 清空
-  if (!r || !r.ok) { treeEl.innerHTML = '<div class="cls-head">分类失败</div>'; return; } // 失败提示
-  if (!r.items.length) { treeEl.innerHTML = '<div class="cls-head">这个目录里没有 md 文件</div>'; return; } // 空目录
-  const order = (r.categories && r.categories.length) ? r.categories : ['提示词', '编程代码', '股票理财', '娱乐新闻', '学习考试', '工作办公', '生活日常', '阅读剪藏', '其他']; // 类别顺序
-  const groups = {}; // 分组收集
-  for (const it of r.items) (groups[it.topic] = groups[it.topic] || []).push(it); // 按内容主题归组
-  treeEl.appendChild(classifySummary(r)); // 顶部摘要（分类方式 / 回退原因）
-  const icons = { 提示词: '✨', 编程代码: '💻', 股票理财: '📈', 娱乐新闻: '🎬', 学习考试: '📚', 工作办公: '💼', 生活日常: '🏠', 阅读剪藏: '🔖', 其他: '📁' }; // 各类图标
-  for (const topic of order) { // 按固定顺序渲染
-    const list = groups[topic]; // 该类文件
-    if (!list || !list.length) continue; // 空类跳过
-    const box = document.createElement('div'); // 分组容器
-    box.className = 'cls-group'; // 样式
-    const head = document.createElement('div'); // 分组标题
-    head.className = 'cls-head'; // 样式
-    head.innerHTML = '<span>' + (icons[topic] || '📄') + ' ' + esc(topic) + '</span><span class="cls-count">' + list.length + '</span>'; // 标题 + 数量
-    box.appendChild(head); // 加入容器
-    for (const it of list) { // 该类每个文件
-      const row = document.createElement('div'); // 文件项
-      row.className = 'cls-item' + (it.rel === currentFile ? ' active' : ''); // 打开中高亮
-      row.title = it.rel + (it.byAi ? '｜AI 判定' : (it.hits && it.hits.length ? '｜关键词命中：' + it.hits.join('、') : '｜关键词判定')); // 悬停显示判定依据
-      row.innerHTML = '<span class="cls-name">' + esc(it.name) + '</span>' +
-        (it.form !== '文字' ? '<span class="cls-tag form">' + esc(it.form) + '</span>' : '') + // 形态标签（图片/视频/语音）
-        (it.byAi ? '<span class="cls-tag ai">AI</span>' : ''); // AI 判定标记
-      row.addEventListener('click', () => openFile(it.rel)); // 点击打开实际文件（路径不变）
-      box.appendChild(row); // 加入分组
+// 由相对路径列表还原成树（分组/文件名与对方端保持一致）
+function relsToTree(rels) {
+  const root = { name: '', rel: '', type: 'dir', children: [] };
+  const index = new Map();
+  for (const rel of rels) {
+    const parts = String(rel).split('/').filter(Boolean);
+    let cur = root;
+    let path = '';
+    for (let i = 0; i < parts.length; i++) {
+      path = path ? path + '/' + parts[i] : parts[i];
+      const isFile = i === parts.length - 1;
+      let node = index.get(path);
+      if (!node) {
+        node = { name: parts[i], rel: path, type: isFile ? 'file' : 'dir', children: [] };
+        index.set(path, node);
+        cur.children.push(node);
+      }
+      cur = node;
     }
-    treeEl.appendChild(box); // 加入树容器
   }
-  if (r.truncated) { // 超上限提示
-    const tip = document.createElement('div'); // 提示
-    tip.className = 'cls-head'; // 样式
-    tip.textContent = '文件超过 ' + r.total + ' 个，仅分析前 200 个'; // 说明
-    treeEl.appendChild(tip); // 追加
-  }
+  const sortTree = (arr) => {
+    arr.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, 'zh-CN') : (a.type === 'dir' ? -1 : 1)));
+    arr.forEach((n) => sortTree(n.children));
+  };
+  sortTree(root.children);
+  return root.children;
 }
-// 分类视图顶部摘要：说明用 AI 还是关键词规则，以及回退原因
-function classifySummary(r) {
-  const box = document.createElement('div'); // 容器
-  box.className = 'cls-summary'; // 样式
-  const aiCount = r.items.filter((i) => i.byAi).length; // AI 判定数量
-  box.textContent = (r.mode === 'ai'
-    ? '🤖 AI 按内容主题分类（' + aiCount + '/' + r.items.length + '）'
-    : '🔎 关键词规则分类（未配置 API 密钥或 AI 不可用）') + ' · 共 ' + r.items.length + ' 个文件'; // 摘要文本
-  if (r.warning) { // 有回退原因
-    const w = document.createElement('div'); // 提示行
-    w.className = 'cls-warn'; // 样式
-    w.textContent = '⚠ ' + r.warning; // 内容
-    box.appendChild(w); // 追加
-  }
-  return box; // 返回
-}
-// 递归渲染节点列表为 ul
-function renderNodes(nodes) {
-  const ul = document.createElement('ul'); // 本层列表
-  for (const n of nodes) { // 遍历节点
-    const li = document.createElement('li'); // 列表项
-    const row = document.createElement('div'); // 节点行
-    row.className = 'tree-item'; // 样式类
-    row.dataset.rel = n.rel; // 存相对路径
-    row.dataset.type = n.type; // 存类型
-    row.draggable = true; // 允许拖动
-    const arrow = document.createElement('span'); // 折叠箭头
-    arrow.className = 'arrow'; // 样式
-    arrow.textContent = n.type === 'dir' ? (expanded.has(n.rel) ? '▼' : '▶') : ''; // 目录显示箭头
-    const icon = document.createElement('span'); // 类型图标
-    icon.className = 'ticon'; // 样式
-    icon.textContent = n.type === 'dir' ? '📁' : '📄'; // 文件夹/文件图标
-    const name = document.createElement('span'); // 名称
-    name.className = 'tname'; // 样式
-    name.textContent = n.name; // 文本
-    row.append(arrow, icon, name); // 组装行
-    li.appendChild(row); // 行入列表项
-    // 点击：目录折叠/展开，文件打开
-    row.addEventListener('click', () => { // 单击事件
-      if (n.type === 'dir') { // 目录
-        if (expanded.has(n.rel)) expanded.delete(n.rel); else expanded.add(n.rel); // 切换展开状态
-        refreshTree(); // 重绘
-      } else openFile(n.rel); // 文件打开
+// 只读镜像树：目录可展开，文件可打开（不带拖动/右键菜单，避免误改对方端结构）
+function renderMirrorTree(nodes) {
+  const ul = document.createElement('ul');
+  for (const n of nodes) {
+    const li = document.createElement('li');
+    const row = document.createElement('div');
+    row.className = 'tree-item';
+    row.dataset.rel = n.rel;
+    row.dataset.type = n.type;
+    const arrow = document.createElement('span');
+    arrow.className = 'arrow';
+    arrow.textContent = n.type === 'dir' ? (expanded.has(n.rel) ? '▼' : '▶') : '';
+    const icon = document.createElement('span');
+    icon.className = 'ticon';
+    icon.textContent = n.type === 'dir' ? '📁' : '📄';
+    const name = document.createElement('span');
+    name.className = 'tname';
+    name.textContent = n.name;
+    row.append(arrow, icon, name);
+    row.title = n.rel;
+    row.addEventListener('click', () => {
+      if (n.type === 'dir') {
+        if (expanded.has(n.rel)) expanded.delete(n.rel); else expanded.add(n.rel);
+        refreshTree();
+      } else {
+        openFile(n.rel).catch((e) => toast('打开失败：' + e.message, 'error'));
+      }
     });
-    // 右键菜单
-    row.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); treeMenu(e, n); }); // 节点菜单
-    // 拖动源
-    row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/makenote', n.rel); e.dataTransfer.effectAllowed = 'move'; }); // 写入拖动数据
-    // 目录作为放置目标
-    if (n.type === 'dir') { // 仅目录可接收
-      row.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/makenote')) { e.preventDefault(); row.classList.add('drop-target'); } }); // 高亮目标
-      row.addEventListener('dragleave', () => row.classList.remove('drop-target')); // 离开取消高亮
-      row.addEventListener('drop', async (e) => { // 放置
-        e.preventDefault(); e.stopPropagation(); row.classList.remove('drop-target'); // 清高亮
-        const src = e.dataTransfer.getData('text/makenote'); // 取拖动源
-        if (!src || src === n.rel) return; // 空或自身忽略
-        try { await window.api.move(src, n.rel); await refreshTree(); toast('已移动到 ' + n.name); } // 移动并刷新
-        catch (err) { toast(err.message, 'error'); } // 失败提示（如移入自身子目录）
-      });
-    }
-    // 展开的目录渲染子层
-    if (n.type === 'dir' && expanded.has(n.rel)) li.appendChild(renderNodes(n.children || [])); // 递归子树
-    ul.appendChild(li); // 节点入列表
+    li.appendChild(row);
+    if (n.type === 'dir' && expanded.has(n.rel)) li.appendChild(renderMirrorTree(n.children || []));
+    ul.appendChild(li);
   }
-  return ul; // 返回本层
+  return ul;
 }
-// 高亮当前打开文件
+// 手机分类视图：直接展示「手机端」镜像文件夹里的内容（结构与手机端一致）
+async function renderPhoneView() {
+  treeEl.innerHTML = '';
+  const nodes = await window.api.tree();
+  const mirror = nodes.find((n) => n.type === 'dir' && n.rel === '手机端');
+  const children = (mirror && mirror.children) || [];
+  if (!children.length) {
+    const tip = document.createElement('div');
+    tip.className = 'cls-head';
+    tip.style.fontWeight = '400';
+    tip.textContent = '还没有从手机同步过来的文档：手机端配对后点「立即同步」，收到的文件会出现在这里。';
+    treeEl.appendChild(tip);
+  } else {
+    treeEl.appendChild(renderNodes(children)); // 直接渲染文件夹内容，不再套一层「手机端」
+  }
+  markActive(); // 高亮当前打开文件
+}
+function renderNodes(nodes) {
+  const ul = document.createElement('ul');
+  for (const n of nodes) {
+    const li = document.createElement('li');
+    const row = document.createElement('div');
+    row.className = 'tree-item'; row.dataset.rel = n.rel; row.dataset.type = n.type; row.draggable = true;
+    const arrow = document.createElement('span'); arrow.className = 'arrow'; arrow.textContent = n.type === 'dir' ? (expanded.has(n.rel) ? '▼' : '▶') : '';
+    const icon = document.createElement('span'); icon.className = 'ticon'; icon.textContent = n.type === 'dir' ? '📁' : '📄';
+    const name = document.createElement('span'); name.className = 'tname'; name.textContent = n.name;
+    row.append(arrow, icon, name);
+    li.appendChild(row);
+    row.addEventListener('click', (e) => {
+      if (e.shiftKey) { // Shift 点击：从锚点到当前行整段多选（不打开、不展开）
+        e.preventDefault(); // 阻止文本选择
+        if (!selAnchor) selAnchor = n.rel; // 首次 Shift 点击以当前行作锚点
+        selectRange(selAnchor, n.rel); // 选择区间
+        return; // 不触发展开/打开
+      }
+      if (multiSel.size) clearMultiSel(); // 普通点击先清掉多选
+      selAnchor = n.rel; // 记录锚点
+      if (n.type === 'dir') { expanded.has(n.rel) ? expanded.delete(n.rel) : expanded.add(n.rel); refreshTree(); } else openFile(n.rel);
+    });
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (!multiSel.has(n.rel)) { clearMultiSel(); selAnchor = n.rel; } // 右键未选中项：以它为准
+      treeMenu(e, n);
+    });
+    row.addEventListener('dragstart', (e) => {
+      if (isMirrorRel(n.rel) && !mirrorCan) { e.preventDefault(); mirrorReadonlyTip(); return; } // 只读镜像不可拖动
+      let rels = []; // 本次拖动的条目
+      if (multiSel.size > 1 && multiSel.has(n.rel)) rels = Array.from(multiSel); // 拖多选中的任意一项 → 拖整组
+      else { clearMultiSel(); rels = [n.rel]; } // 拖未选中项 → 只拖它
+      e.dataTransfer.setData('text/makenote', n.rel); // 单条类型（兼容旧逻辑）
+      if (rels.length > 1) e.dataTransfer.setData('text/makenote-multi', JSON.stringify(rels)); // 多条类型
+      e.dataTransfer.effectAllowed = 'move';
+    });
+    if (n.type === 'dir' && expanded.has(n.rel)) li.appendChild(renderNodes(n.children || []));
+    ul.appendChild(li);
+  }
+  return ul;
+}
 function markActive() {
-  for (const el of treeEl.querySelectorAll('.tree-item')) el.classList.toggle('active', el.dataset.rel === currentFile); // 匹配当前文件
-  moveTreeIndicator(); // 玻璃胶囊移动到新的选中项（带水滴形变）
+  for (const el of treeEl.querySelectorAll('.tree-item')) el.classList.toggle('active', el.dataset.rel === currentFile);
+  paintMultiSel(); // 重绘后恢复多选高亮
+  moveTreeIndicator();
 }
-// 玻璃胶囊元素（懒创建；refreshTree 清空 treeEl 后需重建）
-let treeInd = null;
+// ---- 多选：Shift 区间选择 ----
+function treeRows() { return Array.from(treeEl.querySelectorAll('.tree-item[data-rel]')); } // 可选的文档/文件夹行
+function paintMultiSel() {
+  const visible = new Set(); // 当前界面上可见的条目
+  for (const el of treeRows()) {
+    const rel = el.dataset.rel;
+    visible.add(rel);
+    el.classList.toggle('selected', multiSel.has(rel));
+  }
+  for (const rel of Array.from(multiSel)) if (!visible.has(rel)) multiSel.delete(rel); // 折叠/刷新后剔除不可见项
+}
+function clearMultiSel() { multiSel.clear(); selAnchor = ''; paintMultiSel(); } // 清空多选
+function selectRange(anchor, rel) { // 选中从 anchor 到 rel 的整段（按界面顺序）
+  const rows = treeRows();
+  const a = rows.findIndex((el) => el.dataset.rel === anchor), b = rows.findIndex((el) => el.dataset.rel === rel);
+  multiSel.clear();
+  if (a < 0 || b < 0) { multiSel.add(rel); paintMultiSel(); return; } // 找不到锚点就只选当前
+  const lo = Math.min(a, b), hi = Math.max(a, b);
+  for (let i = lo; i <= hi; i++) multiSel.add(rows[i].dataset.rel); // 区间整段
+  paintMultiSel();
+}
+function topLevelRels(rels) { // 去掉被父目录包含的条目，避免移动/删除重复处理
+  const arr = rels.slice().sort((x, y) => x.length - y.length), out = [];
+  for (const rel of arr) { if (!out.some((o) => rel === o || rel.startsWith(o + '/'))) out.push(rel); }
+  return out;
+}
+function readDragSources(dt) { // 读取一次拖动携带的条目（多条优先）
+  let srcs = [];
+  try { const raw = dt.getData('text/makenote-multi'); if (raw) srcs = JSON.parse(raw); } catch (err) { srcs = []; }
+  if (!Array.isArray(srcs) || !srcs.length) { const s = dt.getData('text/makenote'); srcs = s ? [s] : []; } // 回退单条
+  return topLevelRels(srcs.filter((s) => typeof s === 'string' && s));
+}
+async function moveInto(srcs, destDir, label) { // 批量移动到目录（'' 为根目录）
+  if (!mirrorCan && (isMirrorRel(destDir) || srcs.some((s) => isMirrorRel(s)))) { mirrorReadonlyTip(); return; } // 只读镜像不可移入移出
+  const list = topLevelRels(srcs).filter((s) => s !== destDir && !destDir.startsWith(s + '/') && parentDir(s) !== destDir); // 排除拖进自身/已在目标
+  if (!list.length) return;
+  const beforeFile = currentFile;
+  await flushSave(); // 先把未保存内容落到旧路径，再移动，避免移动后自动保存把旧文件「复制」回来
+  if (currentFile !== beforeFile) { for (let i = 0; i < list.length; i++) if (list[i] === beforeFile) list[i] = currentFile; } // 落盘时可能随 H1 改名
+  let moved = 0;
+  for (const s of list) {
+    try {
+      const newRel = await window.api.move(s, destDir);
+      // 移动的是当前打开的文件（或它所在的文件夹）：把 currentFile 改到新路径
+      if (currentFile === s || currentFile.startsWith(s + '/')) {
+        currentFile = newRel + currentFile.slice(s.length);
+        window.api.setCurrentFile(currentFile);
+        localStorage.setItem('lastFile', currentFile);
+        currentNameEl.textContent = currentFile;
+        showDocPath(currentFile);
+      }
+      moved++;
+    } catch (err) { toast(err.message, 'error'); }
+  }
+  clearMultiSel();
+  await refreshTree();
+  markActive();
+  if (moved) toast('已移动 ' + moved + ' 项' + (label ? '到 ' + label : '到根目录'));
+}
 function ensureTreeIndicator() {
-  if (treeInd && treeInd.isConnected) return treeInd; // 已存在且挂在树上
-  treeInd = document.createElement('div'); // 创建胶囊
-  treeInd.id = 'tree-ind'; // 供 CSS 定位
-  treeEl.prepend(treeInd); // 放在树容器首位（绝对定位，不影响布局）
+  if (treeInd && treeInd.isConnected) return treeInd;
+  treeInd = document.createElement('div'); treeInd.id = 'tree-ind'; treeEl.prepend(treeInd);
   return treeInd;
 }
-// 把胶囊移到当前选中项；有选中项时播放“拉长→流过去→回弹”动画
 function moveTreeIndicator() {
-  const active = treeEl.querySelector('.tree-item.active'); // 当前选中行
-  const ind = ensureTreeIndicator(); // 胶囊元素
-  if (!active) { ind.classList.remove('on'); return; } // 无选中则隐藏
-  const r = active.getBoundingClientRect(); // 选中行视口位置
-  const t = treeEl.getBoundingClientRect(); // 树容器视口位置
-  const x = r.left - t.left + treeEl.scrollLeft; // 相对内容坐标 x（+滚动偏移）
-  const y = r.top - t.top + treeEl.scrollTop; // 相对内容坐标 y
-  ind.style.width = r.width + 'px'; // 宽度跟随
-  ind.style.height = r.height + 'px'; // 高度跟随
-  ind.style.setProperty('--ind-pos', 'translate(' + x + 'px,' + y + 'px)'); // 记录目标位移（供关键帧使用）
-  ind.style.transform = 'translate(' + x + 'px,' + y + 'px)'; // 内联位移=动画结束后的落点
-  const first = !ind.dataset.ready; // 首次定位不播放形变
-  if (first) ind.dataset.ready = '1'; // 标记已就绪
-  ind.classList.add('on'); // 显示
-  if (!first) { // 非首次：重启动画（先清空再强制回流，保证重复触发）
-    ind.style.animation = 'none'; // 清动画
-    void ind.offsetWidth; // 强制回流
-    ind.style.animation = 'indStretch .46s cubic-bezier(.34,1.56,.64,1)'; // 播放水滴形变
-  }
+  const active = treeEl.querySelector('.tree-item.active');
+  const ind = ensureTreeIndicator();
+  if (!active) { ind.classList.remove('on'); return; }
+  const r = active.getBoundingClientRect(), t = treeEl.getBoundingClientRect();
+  const x = r.left - t.left + treeEl.scrollLeft, y = r.top - t.top + treeEl.scrollTop;
+  ind.style.width = r.width + 'px'; ind.style.height = r.height + 'px';
+  ind.style.setProperty('--ind-pos', 'translate(' + x + 'px,' + y + 'px)');
+  ind.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+  const first = !ind.dataset.ready;
+  if (first) ind.dataset.ready = '1';
+  ind.classList.add('on');
+  if (!first) { ind.style.animation = 'none'; void ind.offsetWidth; ind.style.animation = 'indStretch .46s cubic-bezier(.34,1.56,.64,1)'; }
 }
-// 树空白处接收拖动=移动到根目录
-treeEl.addEventListener('dragover', (e) => { if (e.target === treeEl && e.dataTransfer.types.includes('text/makenote')) e.preventDefault(); }); // 根区允许放置
-treeEl.addEventListener('drop', async (e) => { // 根区放置
-  if (e.target !== treeEl) return; // 仅空白处
-  e.preventDefault(); // 阻止默认
-  const src = e.dataTransfer.getData('text/makenote'); // 取源
-  if (!src) return; // 空忽略
-  try { await window.api.move(src, ''); await refreshTree(); toast('已移动到根目录'); } // 移到根
-  catch (err) { toast(err.message, 'error'); } // 失败提示
+// ---- 拖放落点：按鼠标实际所在元素解析目标目录 ----
+// 之前把 drop 绑在每个目录行上，Chromium 会沿用「最后一次 dragover 调过 preventDefault 的元素」作落点：
+// 指针划过更深的文件夹、或松手落在文件夹的子区域/文件行/空白处时，落点会粘在更深的那层（放进子目录却进了孙目录）。
+// 现在统一在容器上接收，按松手位置解析：文件夹行→该文件夹；文件行→其父目录；文件夹的子区域/空白→该文件夹；全空白→根目录。
+function dropTargetDir(el) {
+  if (!el || !el.closest) return '';
+  const row = el.closest('.tree-item');
+  if (row && row.dataset.rel !== undefined) return row.dataset.type === 'dir' ? row.dataset.rel : parentDir(row.dataset.rel);
+  const li = el.closest('li');
+  if (li) { const own = li.querySelector(':scope > .tree-item'); if (own && own.dataset.type === 'dir') return own.dataset.rel; }
+  return '';
+}
+function rowByRel(rel) {
+  if (!rel) return null;
+  try { return treeEl.querySelector('.tree-item[data-rel="' + CSS.escape(rel) + '"]'); } catch (e) { return null; }
+}
+let dropMarkRow = null;
+function markDropRow(rel) {
+  const row = rowByRel(rel);
+  if (row === dropMarkRow) return;
+  if (dropMarkRow) dropMarkRow.classList.remove('drop-target');
+  dropMarkRow = row;
+  if (row) row.classList.add('drop-target');
+}
+function clearDropMark() { if (dropMarkRow) { dropMarkRow.classList.remove('drop-target'); dropMarkRow = null; } }
+function isNoteDrag(e) { return !!(e.dataTransfer && e.dataTransfer.types.includes('text/makenote')); }
+treeEl.addEventListener('dragover', (e) => {
+  if (!isNoteDrag(e)) return;
+  e.preventDefault(); // 容器内任意位置都可落点，杜绝落点粘在上一个更深的文件夹
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  const dir = dropTargetDir(e.target);
+  if (dir) markDropRow(dir); else clearDropMark();
+});
+treeEl.addEventListener('dragleave', (e) => { if (e.target === treeEl) clearDropMark(); });
+window.addEventListener('dragend', clearDropMark);
+treeEl.addEventListener('drop', async (e) => {
+  if (!isNoteDrag(e)) return;
+  e.preventDefault(); e.stopPropagation();
+  // 以松手位置解析目标目录：高亮（dropMarkRow）只负责视觉反馈，落点仍以 drop 时元素为准，
+  // 这样拖到哪一级目录行就放进哪一级，且拖拽途中树被刷新（同步触发）也不会退化到根目录。
+  const dir = dropTargetDir(e.target);
+  clearDropMark();
+  await moveInto(readDragSources(e.dataTransfer), dir, dir ? dir.split('/').pop() : '');
 });
 
-// ---- 文件打开与保存 ----
-// 打开文件：先保存当前，再读新内容渲染
 async function openFile(rel) {
-  await flushSave(); // 保存旧文件
-  const content = await window.api.read(rel); // 读新文件
-  currentFile = rel; // 更新当前文件
-  window.api.setCurrentFile(rel); // 同步给主进程（捕获内容插入目标）
-  updateBase(); // 更新相对路径基准
-  vditor.setValue(content); // 渲染内容
-  currentNameEl.textContent = rel; // 显示文件名
-  editorWrap.classList.add('has-file'); // 隐藏空态
-  localStorage.setItem('lastFile', rel); // 记住上次打开
-  markActive(); // 高亮
-  saveStateEl.textContent = ''; // 清保存状态
-  showDocPath(rel); // 取本地实际路径并显示“文档位置”区与“打开路径”按钮
-}
-// 取本地实际路径并显示在顶栏下方；无法解析则不显示（外部目录内的文件也可解析为其浏览根下的绝对路径）
-async function showDocPath(rel) {
-  docAbsPath = ''; // 先清空
-  docPathEl.classList.add('hidden'); // 默认隐藏，有路径再显示
-  try { const abs = await window.api.absPath(rel); if (abs) { docAbsPath = abs; docPathValueEl.textContent = abs; docPathEl.classList.remove('hidden'); } } // 取到实际路径后显示
-  catch (e) { /* 解析失败不打断，顶栏不显示路径区 */ }
-}
-// 防抖保存：输入停止 800ms 后写盘
-function scheduleSave() {
-  if (!currentFile) return; // 无文件不保存
-  saveStateEl.textContent = '编辑中…'; // 状态提示
-  clearTimeout(saveTimer); // 清旧定时器
-  saveTimer = setTimeout(flushSave, 800); // 800ms 防抖
-}
-// 立即保存当前文件
-async function flushSave() {
-  clearTimeout(saveTimer); // 取消防抖
-  if (!currentFile || !vditorReady) return; // 无文件/未就绪跳过
-  try { // 写盘可能失败
-    const md = vditor.getValue(); // 取 Markdown 全文
-    await window.api.write(currentFile, md); // 写盘
-    saveStateEl.textContent = '已保存 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false }); // 保存时间
-    await syncNameToH1(md); // 文件名跟随文档 H1 标题（改名失败不影响已保存内容）
-  } catch (e) { saveStateEl.textContent = '保存失败'; toast('保存失败：' + e.message, 'error'); } // 失败提示
-}
-
-// 从 Markdown 正文提取第一个一级标题（H1）文本；没有则返回空串
-function extractH1(md) {
-  let inFence = false; // 是否处于代码块围栏内（代码块里的 # 不算标题）
-  for (const line of String(md).split(/\r?\n/)) { // 逐行扫描，兼容 CRLF/LF
-    if (/^(```|~~~)/.test(line)) { inFence = !inFence; continue; } // 围栏开/关切换
-    if (inFence) continue; // 代码块内部忽略
-    const m = line.match(/^#\s+(.+?)\s*$/); // 行首 H1（## 及更深层级不匹配）
-    if (m) return m[1].replace(/[`*_~]/g, '').trim(); // 去掉行内强调符号后返回标题文本
+  await flushSave();
+  const content = await window.api.read(rel);
+  currentFile = rel;
+  window.api.setCurrentFile(rel);
+  updateBase();
+  vditor.setValue(content);
+  if (isMirrorRel(rel) && !mirrorCan) { // 手机端文件夹只读：禁用编辑
+    vditor.disabled();
+    toast('未开启双边同步：「手机端」文件夹为只读，只能查看或复制');
+  } else {
+    vditor.enable();
   }
-  return ''; // 没有一级标题
+  currentNameEl.textContent = rel;
+  editorWrap.classList.add('has-file');
+  localStorage.setItem('lastFile', rel);
+  markActive();
+  saveStateEl.textContent = '';
+  showDocPath(rel);
 }
-
-// 文件名跟随 H1：保存后若 H1 与当前文件名不一致就重命名（同目录改名）
+async function showDocPath(rel) {
+  docAbsPath = ''; docPathEl.classList.add('hidden');
+  try { const abs = await window.api.absPath(rel); if (abs) { docAbsPath = abs; docPathValueEl.textContent = abs; docPathEl.classList.remove('hidden'); } } catch (e) { }
+}
+function scheduleSave() {
+  if (!currentFile) return;
+  if (isMirrorRel(currentFile) && !mirrorCan) return; // 只读镜像不保存
+  saveStateEl.textContent = '编辑中…';
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushSave, 800);
+}
+async function flushSave() {
+  clearTimeout(saveTimer);
+  if (!currentFile || !vditorReady) return;
+  if (isMirrorRel(currentFile) && !mirrorCan) return; // 只读镜像不保存
+  try {
+    const md = vditor.getValue();
+    await window.api.write(currentFile, md);
+    saveStateEl.textContent = '已保存 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    await syncNameToH1(md);
+  } catch (e) { saveStateEl.textContent = '保存失败'; toast('保存失败：' + e.message, 'error'); }
+  finally { lastInsertFailed = false; }
+}
+function extractH1(md) {
+  let inFence = false;
+  for (const line of String(md).split(/\r?\n/)) {
+    if (/^(```|~~~)/.test(line)) { inFence = !inFence; continue; }
+    if (inFence) continue;
+    const m = line.match(/^#\s+(.+?)\s*$/);
+    if (m) return m[1].replace(/[`*_~]/g, '').trim();
+  }
+  return '';
+}
 async function syncNameToH1(md) {
-  const title = extractH1(md); // 取正文里的 H1
-  if (!title) return; // 无标题不改名（保持原文件名）
-  try { // 查询与改名都可能失败，失败只保留旧名，不影响写盘
-    if (!(await window.api.inNotebook(currentFile))) return; // 只有本软件笔记库内的文件才同步文件名，外部打开的 md 保持原名
-    const base = currentFile.split('/').pop().replace(/\.md$/i, ''); // 当前文件名（去掉目录与扩展名）
-    if (base === title) return; // 已一致无需改名
-    const newRel = await window.api.rename(currentFile, title); // 主进程重命名（内部过滤非法字符）
-    currentFile = newRel; // 更新当前文件路径
-    window.api.setCurrentFile(newRel); // 同步主进程（捕获内容插入目标）
-    localStorage.setItem('lastFile', newRel); // 记住新路径，下次启动恢复
-    currentNameEl.textContent = newRel; // 顶栏文件名同步显示
-    await refreshTree(); // 刷新侧栏（内部会高亮当前文件），旧名消失、新名出现
-  } catch (e) { /* 重名等场景：保留旧文件名即可，不打断保存 */ }
+  const title = extractH1(md);
+  if (!title) return;
+  try {
+    if (!(await window.api.inNotebook(currentFile))) return;
+    const base = currentFile.split('/').pop().replace(/\.md$/i, '');
+    if (base === title) return;
+    const newRel = await window.api.rename(currentFile, title);
+    currentFile = newRel;
+    window.api.setCurrentFile(newRel);
+    localStorage.setItem('lastFile', newRel);
+    currentNameEl.textContent = newRel;
+    await refreshTree();
+  } catch (e) { }
 }
-// 窗口失焦立即保存（防丢）
-window.addEventListener('blur', () => flushSave()); // 失焦保存
+window.addEventListener('blur', () => flushSave());
 
-// ---- 捕获内容插入（主进程推送）----
-// 追加到文档末尾（捕获内容按时间顺序追加最自然）
-// 追加到文档末尾：用 setValue 整体回写最可靠（ir 模式下手工改 DOM 选区 + insertValue 会静默失效）
 function appendToDoc(md) {
-  vditor.setValue(vditor.getValue() + md); // 读全文拼接后整体回写，插入必生效
-  // 滚动容器用 DOM 查询（vditor.ir 不是公开属性，访问会抛错导致后续保存被中断）
+  vditor.setValue(vditor.getValue() + md);
   const el = document.querySelector('#editor .vditor-ir') || document.querySelector('#editor .vditor-reset') || document.getElementById('editor');
-  if (el) el.scrollTop = el.scrollHeight; // 滚动到底部，让用户直接看到刚插入的内容
+  if (el) el.scrollTop = el.scrollHeight;
 }
-// 订阅主进程插入事件
-window.api.onInsert(async (data) => { // 收到 {fileRel, md}
-  await readyPromise; // 等编辑器就绪
-  try { // 打开/插入可能失败
-    if (data.fileRel !== currentFile) await openFile(data.fileRel); // 目标不同先打开（含收集箱自动创建）
-    appendToDoc('\n' + data.md + '\n'); // 追加内容
-    console.log('插入完成', data.fileRel, '长度', vditor.getValue().length); // 诊断：排查插入失效（转发到主进程 stdout）
-    scheduleSave(); // 触发保存
-    await refreshTree(); // 收集箱可能新增文件
-  } catch (e) { console.log('插入失败', e.message); toast('插入失败：' + e.message, 'error'); } // 失败提示
+window.api.onInsert(async (data) => {
+  await readyPromise;
+  try {
+    if (data.fileRel !== currentFile) await openFile(data.fileRel);
+    appendToDoc('\n' + data.md + '\n');
+    lastInsertFailed = false;
+    console.log('插入完成', data.fileRel, '长度', vditor.getValue().length);
+    flushSave(); // 立即落盘
+    await refreshTree();
+  } catch (e) { lastInsertFailed = true; console.log('插入失败', e.message); toast('插入失败：' + e.message, 'error'); }
 });
 
-// ---- Vditor 初始化 ----
 async function initEditor() {
-  const cdn = 'file:///' + info.appRoot.replace(/\\/g, '/') + '/node_modules/vditor'; // 本地资源绝对 file URL（离线可用）
-  vditor = new Vditor('editor', { // 创建编辑器
-    mode: 'ir', // 即时渲染模式（类 Typora 所见即所得）
-    lang: 'zh_CN', // 中文界面
-    cdn, // 本地资源路径
-    height: '100%', // 占满容器
-    cache: { enable: false }, // 禁用浏览器缓存，以文件为唯一事实源
-    placeholder: '开始书写，或用快捷键截图 / 录屏 / 剪藏…', // 空内容提示
-    toolbar: ['headings', 'bold', 'italic', 'strike', '|', 'list', 'ordered-list', 'check', '|', 'quote', 'code', 'inline-code', '|', 'upload', 'link', 'table', '|', 'undo', 'redo', '|', 'outline', 'edit-mode'], // 精简工具栏
-    preview: { hljs: { style: 'github' } }, // 代码高亮风格
-    input: () => scheduleSave(), // 输入触发防抖保存
-    upload: { // 粘贴/拖拽图片接管
-      accept: 'image/*', // 仅图片（视频走录屏流程插入）
-      multiple: true, // 允许多文件
-      handler: async (files) => { // 自定义上传：存到 assets 并返回相对路径
-        const succMap = {}; // 成功映射：原名→插入路径
-        const errFiles = []; // 失败文件名
-        for (const f of files) { // 逐个处理
-          try { // 单文件失败不中断
-            const buf = await f.arrayBuffer(); // 读字节
-            const rootRel = await window.api.saveAsset(f.name, buf); // 主进程存盘，返回根相对路径
-            succMap[f.name] = relFromRoot(rootRel, currentDir()); // 换算为相对当前 md 目录
-          } catch (e) { errFiles.push(f.name); } // 记录失败
+  const cdn = 'file:///' + info.appRoot.replace(/\\/g, '/') + '/node_modules/vditor';
+  vditor = new Vditor('editor', {
+    mode: 'ir', lang: 'zh_CN', cdn, height: '100%', cache: { enable: false }, placeholder: '开始书写，或用快捷键截图 / 录屏 / 摘录…',
+    toolbar: ['headings', 'bold', 'italic', 'strike', '|', 'list', 'ordered-list', 'check', '|', 'quote', 'code', 'inline-code', '|', 'upload', 'link', 'table', '|', 'undo', 'redo', '|', 'outline', 'edit-mode'],
+    preview: { hljs: { style: 'github' } },
+    input: () => scheduleSave(),
+    upload: {
+      accept: 'image/*', multiple: true,
+      // Vditor 3.11 自定义 handler 契约：返回值若是字符串会被原样弹成提示气泡、且不会自动插入图片
+      // （errFiles/succMap 那套响应只有走 upload.url 的 XHR 分支才会被解析）。
+      // 旧实现返回 JSON 字符串 → 拖/粘贴/按钮上传附件都落盘成功，却弹出一串 JSON「报错」且图片不插入。
+      // 现改为：自行落盘并把 Markdown 插进编辑器（与 Vditor 内置 genUploadedLabel 同款 insertHTML，ir 模式自动渲染），不返回字符串。
+      handler: async (files) => {
+        const sel = window.getSelection();
+        const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0).cloneRange() : null; // 先记录插入位置
+        const parts = [];
+        for (const f of files) {
+          try {
+            const buf = await f.arrayBuffer();
+            const rootRel = await window.api.saveAsset(f.name, buf);
+            parts.push('![' + f.name + '](' + relFromRoot(rootRel, currentDir()) + ')\n');
+          } catch (e) { toast(e.message || '附件保存失败', 'error'); }
         }
-        return JSON.stringify({ msg: '', code: 0, data: { errFiles, succMap } }); // Vditor 约定的返回格式
+        if (parts.length) {
+          try { if (range) { sel.removeAllRanges(); sel.addRange(range); } } catch (e) { /* 位置失效则忽略 */ }
+          document.execCommand('insertHTML', false, parts.join(''));
+        }
       }
     },
-    after: () => { vditorReady = true; readyResolve(); } // 初始化完成信号
+    after: () => { vditorReady = true; readyResolve(); }
   });
 }
 
-// ---- 右键菜单系统 ----
-// 显示菜单：items=[{label, fn, danger?, sep?}]
 function showCtxMenu(x, y, items) {
-  ctxMenu.innerHTML = ''; // 清空
-  for (const it of items) { // 遍历菜单项
-    if (it.sep) { const s = document.createElement('div'); s.className = 'ctx-sep'; ctxMenu.appendChild(s); continue; } // 分隔线
-    const d = document.createElement('div'); // 菜单项
-    d.className = 'ctx-item' + (it.danger ? ' danger' : ''); // 危险项样式
-    d.textContent = it.label; // 文案
-    d.addEventListener('mousedown', (e) => e.preventDefault()); // 不抢编辑器焦点（保持选区/光标）
-    d.addEventListener('click', () => { hideCtxMenu(); it.fn(); }); // 点击执行
-    ctxMenu.appendChild(d); // 入菜单
+  ctxMenu.innerHTML = '';
+  for (const it of items) {
+    if (it.sep) { const s = document.createElement('div'); s.className = 'ctx-sep'; ctxMenu.appendChild(s); continue; }
+    const d = document.createElement('div');
+    d.className = 'ctx-item' + (it.danger ? ' danger' : '');
+    d.textContent = it.label;
+    d.addEventListener('mousedown', (e) => e.preventDefault());
+    d.addEventListener('click', () => { hideCtxMenu(); it.fn(); });
+    ctxMenu.appendChild(d);
   }
-  ctxMenu.style.display = 'block'; // 先显示再量尺寸
-  const r = ctxMenu.getBoundingClientRect(); // 菜单尺寸
-  ctxMenu.style.left = Math.min(x, window.innerWidth - r.width - 8) + 'px'; // 防右溢出
-  ctxMenu.style.top = Math.min(y, window.innerHeight - r.height - 8) + 'px'; // 防下溢出
+  ctxMenu.style.display = 'block';
+  const r = ctxMenu.getBoundingClientRect();
+  ctxMenu.style.left = Math.min(x, window.innerWidth - r.width - 8) + 'px';
+  ctxMenu.style.top = Math.min(y, window.innerHeight - r.height - 8) + 'px';
 }
-function hideCtxMenu() { ctxMenu.style.display = 'none'; } // 隐藏菜单
-document.addEventListener('mousedown', (e) => { if (!ctxMenu.contains(e.target)) hideCtxMenu(); }); // 点 elsewhere 关闭
-// 文件树节点菜单
+function hideCtxMenu() { ctxMenu.style.display = 'none'; }
+document.addEventListener('mousedown', (e) => { if (!ctxMenu.contains(e.target)) hideCtxMenu(); });
 function treeMenu(e, n) {
-  const items = []; // 菜单项收集
-  if (n.type === 'file') items.push({ label: '📖 打开', fn: () => openFile(n.rel) }); // 文件可打开
-  items.push({ label: '📄 新建 md 文件', fn: () => newFile(n.type === 'dir' ? n.rel : parentDir(n.rel)) }); // 目录下新建
-  items.push({ label: '📁 新建文件夹', fn: () => newFolder(n.type === 'dir' ? n.rel : parentDir(n.rel)) }); // 目录下新建文件夹
-  items.push({ sep: true }); // 分隔
-  items.push({ label: '✏️ 重命名', fn: () => renameInline(n) }); // 行内重命名
-  items.push({ label: '🗑️ 删除', danger: true, fn: () => trashNode(n) }); // 删除
-  showCtxMenu(e.clientX, e.clientY, items); // 显示
-}
-// 取父目录
-function parentDir(rel) { return rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : ''; } // 截取父目录
-// 编辑器区域右键：图片 OCR / 视频提取 / 选区翻译
-editorWrap.addEventListener('contextmenu', (e) => { // 编辑器右键
-  const img = e.target.closest('img'); // 是否点在图片上
-  const video = e.target.closest('video'); // 是否点在视频上
-  const selText = window.getSelection().toString().trim(); // 当前选中文本
-  if (img) { // 图片菜单
-    e.preventDefault(); // 接管
-    showCtxMenu(e.clientX, e.clientY, [{ label: '📷 提取文字（OCR）', fn: () => ocrImg(img) }]); // OCR 项
-  } else if (video) { // 视频菜单
-    e.preventDefault(); // 接管
-    showCtxMenu(e.clientX, e.clientY, [ // 两个提取项
-      { label: '🎬 提取画面文字（OCR）', fn: () => ocrVideo(video) }, // 画面 OCR
-      { label: '🎙️ 转写语音（API）', fn: () => transcribeVideo(video) } // 语音转写
-    ]);
-  } else if (selText) { // 选区菜单
-    e.preventDefault(); // 接管
-    showCtxMenu(e.clientX, e.clientY, [ // 翻译/复制/粘贴三项
-      { label: '🌐 中英互译', fn: doTranslate }, // 翻译项
-      { label: '📋 复制', fn: doCopy }, // 复制选中文本
-      { label: '📥 粘贴', fn: doPaste } // 粘贴剪贴板内容到光标处
-    ]);
+  const items = [];
+  if (multiSel.size > 1 && multiSel.has(n.rel)) { // 多选状态：只给批量动作
+    const rels = Array.from(multiSel);
+    if (!mirrorCan && rels.some((r) => isMirrorRel(r))) { // 只读镜像不允许批量改
+      showCtxMenu(e.clientX, e.clientY, [
+        { label: '📄 复制到我的文档', fn: () => copyManyOut(rels.filter((r) => isMirrorRel(r))) },
+        { label: '✖️ 取消选择', fn: () => clearMultiSel() }
+      ]);
+      return;
+    }
+    items.push({ label: '🗑️ 删除所选的 ' + rels.length + ' 项', danger: true, fn: () => trashMany(rels) });
+    items.push({ sep: true });
+    items.push({ label: '✖️ 取消选择', fn: () => clearMultiSel() });
+    showCtxMenu(e.clientX, e.clientY, items);
+    return;
   }
-});
-
-// ---- OCR / 翻译 / 视频提取 ----
-// 图片 OCR：识别后以引用块插入光标处（本地图片与剪藏来的远程图片都支持）
-async function ocrImg(img) {
-  const src = img.getAttribute('src') || ''; // 取原始 src（远程图片保持 URL，本地图片是相对路径）
-  const target = /^(https?:|data:)/i.test(src) ? src : resolveRel(currentDir(), src); // 远程/内联直接用原值，本地换算为根相对路径
-  if (!target) { toast('该图片地址无法识别，无法提取文字', 'error'); return; } // 无法定位则拒绝
-  toast(/^https:/i.test(src) ? '正在下载并识别远程图片文字…' : '正在识别图片文字…'); // 进度提示（远程需额外下载时间）
-  const r = await window.api.ocrImage(target); // 调主进程 OCR
-  if (!r.ok) { toast(r.error, 'error'); return; } // 失败提示
-  if (!r.text || !r.text.trim()) { toast('图片中未识别到文字'); return; } // 空结果
-  appendToDoc('\n\n> 📷 OCR：' + r.text.trim().replace(/\n/g, '\n> ') + '\n'); // 追加到文档末尾（insertValue 无焦点时不可靠）
-  scheduleSave(); toast('图片文字已插入'); // 保存+提示
+  if (isMirrorRel(n.rel) && !mirrorCan) { // 只读镜像：只能查看/复制
+    if (n.type === 'file') {
+      items.push({ label: '📖 打开（只读）', fn: () => openFile(n.rel) });
+      items.push({ label: '📄 复制到我的文档', fn: () => copyOutMirror(n) });
+    } else {
+      items.push({ label: '📄 复制里面的笔记到我的文档', fn: () => copyOutMirror(n) });
+    }
+    items.push({ sep: true });
+    items.push({ label: '🔒 只读：两端都开启同步后才能修改', fn: () => mirrorReadonlyTip() });
+    showCtxMenu(e.clientX, e.clientY, items);
+    return;
+  }
+  if (n.type === 'file') items.push({ label: '📖 打开', fn: () => openFile(n.rel) });
+  items.push({ label: '📄 新建 md 文件', fn: () => newFile(n.type === 'dir' ? n.rel : parentDir(n.rel)) });
+  items.push({ label: '📁 新建文件夹', fn: () => newFolder(n.type === 'dir' ? n.rel : parentDir(n.rel)) });
+  items.push({ sep: true });
+  items.push({ label: '✏️ 重命名', fn: () => renameInline(n) });
+  items.push({ label: '🗑️ 删除', danger: true, fn: () => trashNode(n) });
+  showCtxMenu(e.clientX, e.clientY, items);
 }
-// 视频画面文字提取（抽帧 OCR，较慢）
-async function ocrVideo(video) {
-  const rel = resolveRel(currentDir(), video.getAttribute('src')); // 解析路径
-  if (!rel) { toast('远程视频暂不支持提取', 'error'); return; } // 远程拒绝
-  toast('正在提取视频画面文字（每秒一帧，请稍候）…'); // 进度提示
-  const r = await window.api.ocrVideo(rel); // 调主进程
-  if (!r.ok) { toast(r.error, 'error'); return; } // 失败
-  if (!r.text || !r.text.trim()) { toast('视频画面中未识别到文字'); return; } // 空结果
-  appendToDoc('\n\n> 🎬 画面文字：' + r.text.trim().replace(/\n/g, '\n> ') + '\n'); // 追加到文档末尾
-  scheduleSave(); toast('视频画面文字已插入'); // 保存+提示
+// 从镜像目录复制一个文件/文件夹到我的文档（根目录），只允许读
+async function copyOutMirror(n) {
+  try {
+    if (n.type === 'file') {
+      const text = await window.api.read(n.rel);
+      const base = n.name.replace(/\.md$/i, '');
+      const rel = await window.api.createFile('', base + '-副本');
+      await window.api.write(rel, text);
+      await refreshTree();
+      toast('已复制到我的文档：' + rel);
+      return;
+    }
+    await copyManyOut(collectFiles(n));
+  } catch (e) { toast(e.message, 'error'); }
 }
-// 视频语音转写（ffmpeg 提取音轨 + API）
-async function transcribeVideo(video) {
-  const rel = resolveRel(currentDir(), video.getAttribute('src')); // 解析路径
-  if (!rel) { toast('远程视频暂不支持转写', 'error'); return; } // 远程拒绝
-  toast('正在转写视频语音（长视频按段处理，请稍候）…'); // 进度提示
-  const r = await window.api.transcribe(rel); // 调主进程
-  if (!r.ok) { toast(r.error, 'error'); return; } // 失败
-  if (!r.text || !r.text.trim()) { toast('视频中未转写到语音内容'); return; } // 空结果
-  appendToDoc('\n\n> 🎙️ 语音转写：' + r.text.trim().replace(/\n/g, '\n> ') + '\n'); // 追加到文档末尾
-  scheduleSave(); toast('语音转写已插入'); // 保存+提示
-}
-// 中英互译：选区替换为"原文+译文引用块"
-async function doTranslate() {
-  const text = window.getSelection().toString().trim(); // 取选中文本
-  if (!text) { toast('请先选中要翻译的文本', 'error'); return; } // 空选区提示
-  toast('正在翻译…'); // 进度提示
-  const r = await window.api.translate(text); // 调主进程翻译
-  if (!r.ok) { toast(r.error, 'error'); return; } // 失败
-  appendToDoc('\n\n原文：\n' + text + '\n\n> 🌐 译文：' + r.text.replace(/\n/g, '\n> ') + '\n'); // 追加原文与译文引用块（原文保留，避免误覆盖用户内容）
-  scheduleSave(); toast('翻译已插入'); // 保存+提示
-}
-// ---- 选区右键菜单的复制 / 粘贴（不再在划选后弹浮动按钮，入口统一收进右键菜单）----
-// 复制：把当前选区写入系统剪贴板（优先 execCommand 保留原始格式，失败再走 Clipboard API）
-function doCopy() {
-  const text = window.getSelection().toString(); // 取选中文本
-  if (!text) { toast('请先选中要复制的文本', 'error'); return; } // 无选区直接提示
-  let ok = false; // 原生命令结果标记
-  try { ok = document.execCommand('copy'); } catch (err) { ok = false; } // 原生命令失败不抛异常，统一按失败处理
-  if (ok) { toast('已复制'); return; } // 成功提示后结束
-  navigator.clipboard.writeText(text).then(() => toast('已复制')).catch(() => toast('复制失败', 'error')); // 兜底走 Clipboard API
-}
-// 粘贴：读取系统剪贴板文本并插入编辑器光标处（渲染进程读剪贴板受权限限制，统一由主进程提供）
-async function doPaste() {
-  const r = await window.api.clipboardRead(); // 主进程读取剪贴板纯文本
-  if (!r || !r.text) { toast('剪贴板没有文本内容', 'error'); return; } // 空剪贴板提示
-  const before = vditor.getValue().length; // 记录插入前内容长度，用于判断插入是否生效
-  vditor.insertValue(r.text); // 在编辑器光标处插入（菜单项 mousedown 已阻止失焦，光标位置保留）
-  if (vditor.getValue().length === before) { appendToDoc(r.text); } // 光标不在编辑器内导致插入失效时，兜底追加到文档末尾
-  scheduleSave(); toast('已粘贴'); // 保存并提示
-}
-
-// ---- 文件操作（新建/重命名/删除）----
-// 新建 md 文件
-async function newFile(dir) {
-  const name = await promptModal('新建 md 文件', '未命名', '输入文件名（无需扩展名）'); // 弹输入框
-  if (!name) return; // 取消
-  try { const rel = await window.api.createFile(dir, name); await refreshTree(); await openFile(rel); toast('已创建 ' + rel); } // 创建并打开
-  catch (e) { toast(e.message, 'error'); } // 失败
-}
-// 新建文件夹
-async function newFolder(dir) {
-  const name = await promptModal('新建文件夹', '新建文件夹', '输入文件夹名'); // 弹输入框
-  if (!name) return; // 取消
-  try { const rel = await window.api.createFolder(dir, name); expanded.add(rel); await refreshTree(); toast('已创建文件夹'); } // 创建并展开
-  catch (e) { toast(e.message, 'error'); } // 失败
-}
-// 行内重命名：名称变输入框，Enter 确认 Esc 取消
-function renameInline(n) {
-  const row = treeEl.querySelector('.tree-item[data-rel="' + CSS.escape(n.rel) + '"]'); // 找到节点行
-  if (!row) return; // 不存在忽略
-  const nameEl = row.querySelector('.tname'); // 名称元素
-  const input = document.createElement('input'); // 创建输入框
-  input.className = 'rename'; // 样式
-  input.value = n.type === 'file' ? n.name.replace(/\.md$/i, '') : n.name; // 文件去掉扩展名显示
-  nameEl.replaceWith(input); // 替换名称
-  input.focus(); input.select(); // 聚焦全选
-  let done = false; // 防重复提交
-  const commit = async () => { // 提交重命名
-    if (done) return; done = true; // 幂等
-    const v = input.value.trim(); // 取新名
-    if (!v || v === input.defaultValue) { refreshTree(); return; } // 空或未改还原
-    try { // 重命名可能失败
-      const newRel = await window.api.rename(n.rel, v); // 主进程重命名
-      if (currentFile === n.rel) { currentFile = newRel; window.api.setCurrentFile(newRel); currentNameEl.textContent = newRel; localStorage.setItem('lastFile', newRel); } // 当前文件同步更新
-      await refreshTree(); toast('已重命名'); // 刷新
-    } catch (e) { toast(e.message, 'error'); refreshTree(); } // 失败还原
+// 收集文件夹下所有文件节点
+function collectFiles(node) {
+  const out = [];
+  const walk = (n) => {
+    if (n.type === 'file') out.push(n.rel);
+    else for (const c of (n.children || [])) walk(c);
   };
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { done = true; refreshTree(); } }); // 键盘
-  input.addEventListener('blur', commit); // 失焦提交
+  walk(node);
+  return out;
 }
-// 删除节点（确认后移入回收站）
-async function trashNode(n) {
-  const ok = await confirmModal('删除确认', '确定删除「' + esc(n.name) + '」吗？' + (n.type === 'dir' ? '文件夹内所有内容都会删除。' : '') + '删除后可从系统回收站恢复。'); // 确认框
-  if (!ok) return; // 取消
-  try { // 删除可能失败
-    await window.api.trash(n.rel); // 移入回收站
-    if (currentFile === n.rel || currentFile.startsWith(n.rel + '/')) { // 删的是当前文件或当前文件在其内
-      currentFile = ''; window.api.setCurrentFile(''); currentNameEl.textContent = '未打开文件'; editorWrap.classList.remove('has-file'); vditor.setValue(''); // 清空编辑器
-    }
-    await refreshTree(); toast('已删除（可在回收站恢复）'); // 刷新
-  } catch (e) { toast(e.message, 'error'); } // 失败
+// 批量复制镜像文件到我的文档（保持原文件名，重名自动加序号）
+async function copyManyOut(rels) {
+  let done = 0;
+  for (const rel of rels) {
+    try {
+      const text = await window.api.read(rel);
+      const name = rel.split('/').pop().replace(/\.md$/i, '');
+      const target = await window.api.createFile('', name + '-副本');
+      await window.api.write(target, text);
+      done++;
+    } catch (e) { toast(e.message, 'error'); }
+  }
+  await refreshTree();
+  if (done) toast('已复制 ' + done + ' 个文件到我的文档');
+}
+function parentDir(rel) { return rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : ''; }
+// 是否位于镜像目录（手机端文件夹）
+function isMirrorRel(rel) { const s = String(rel || ''); return s === '手机端' || s.startsWith('手机端/'); }
+// 只读提示
+function mirrorReadonlyTip() { toast('未开启双边同步：「手机端」文件夹为只读，只能查看或复制', 'error'); }
+editorWrap.addEventListener('contextmenu', (e) => {
+  const img = e.target.closest('img'), video = e.target.closest('video'), selText = window.getSelection().toString().trim();
+  if (img) {
+    e.preventDefault();
+    showCtxMenu(e.clientX, e.clientY, [
+      { label: '📷 提取文字（OCR）', fn: () => ocrImg(img) },
+      { label: '💾 另存为…', fn: () => saveMediaAs(img.getAttribute('src') || '', 'image') }
+    ]);
+  } else if (video) {
+    e.preventDefault();
+    showCtxMenu(e.clientX, e.clientY, [
+      { label: '🎬 提取画面文字（OCR）', fn: () => ocrVideo(video) },
+      { label: '🎙️ 转写语音（API）', fn: () => transcribeVideo(video) },
+      { label: '💾 另存为…', fn: () => saveMediaAs(video.getAttribute('src') || '', 'video') }
+    ]);
+  } else if (selText) {
+    e.preventDefault();
+    showCtxMenu(e.clientX, e.clientY, [
+      { label: '🌐 中英互译', fn: doTranslate },
+      { label: '📋 复制', fn: doCopy },
+      { label: '📥 粘贴', fn: doPaste }
+    ]);
+  }
+});
+
+async function saveMediaAs(src, kind) {
+  if (!src) { toast('该媒体没有可用的地址', 'error'); return; }
+  const isData = /^data:/i.test(src);
+  const extHint = isData ? (kind === 'image' ? 'png' : 'mp4') : '';
+  const suggested = (src.split('/').pop() || (kind === 'image' ? 'image.png' : 'video.mp4')).split('?')[0] || (kind === 'image' ? 'image.png' : 'video.mp4');
+  toast('正在准备另存为…');
+  const r = await window.api.saveAssetAs(src, kind, suggested, extHint);
+  if (!r || r.canceled) return;
+  if (!r.ok) { toast(r.error || '另存为失败', 'error'); return; }
+  toast('已保存到 ' + r.path);
+}
+async function ocrImg(img) {
+  const src = img.getAttribute('src') || '';
+  const target = /^(https?:|data:)/i.test(src) ? src : resolveRel(currentDir(), src);
+  if (!target) { toast('该图片地址无法识别，无法提取文字', 'error'); return; }
+  toast(/^https:/i.test(src) ? '正在下载并识别远程图片文字…' : '正在识别图片文字…');
+  const r = await window.api.ocrImage(target);
+  if (!r.ok) { toast(r.error, 'error'); return; }
+  if (!r.text || !r.text.trim()) { toast('图片中未识别到文字'); return; }
+  appendToDoc('\n\n> 📷 OCR：' + r.text.trim().replace(/\n/g, '\n> ') + '\n');
+  scheduleSave(); toast('图片文字已插入');
+}
+async function ocrVideo(video) {
+  const rel = resolveRel(currentDir(), video.getAttribute('src'));
+  if (!rel) { toast('远程视频暂不支持提取', 'error'); return; }
+  toast('正在提取视频画面文字（每秒一帧，请稍候）…');
+  const r = await window.api.ocrVideo(rel);
+  if (!r.ok) { toast(r.error, 'error'); return; }
+  if (!r.text || !r.text.trim()) { toast('视频画面中未识别到文字'); return; }
+  appendToDoc('\n\n> 🎬 画面文字：' + r.text.trim().replace(/\n/g, '\n> ') + '\n');
+  scheduleSave(); toast('视频画面文字已插入');
+}
+async function transcribeVideo(video) {
+  const rel = resolveRel(currentDir(), video.getAttribute('src'));
+  if (!rel) { toast('远程视频暂不支持转写', 'error'); return; }
+  toast('正在转写视频语音（长视频按段处理，请稍候）…');
+  const r = await window.api.transcribe(rel);
+  if (!r.ok) { toast(r.error, 'error'); return; }
+  if (!r.text || !r.text.trim()) { toast('视频中未转写到语音内容'); return; }
+  appendToDoc('\n\n> 🎙️ 语音转写：' + r.text.trim().replace(/\n/g, '\n> ') + '\n');
+  scheduleSave(); toast('语音转写已插入');
+}
+async function doTranslate() {
+  const text = window.getSelection().toString().trim();
+  if (!text) { toast('请先选中要翻译的文本', 'error'); return; }
+  toast('正在翻译…');
+  const r = await window.api.translate(text);
+  if (!r.ok) { toast(r.error, 'error'); return; }
+  appendToDoc('\n\n原文：\n' + text + '\n\n> 🌐 译文：' + r.text.replace(/\n/g, '\n> ') + '\n');
+  scheduleSave(); toast('翻译已插入');
+}
+function doCopy() {
+  const text = window.getSelection().toString();
+  if (!text) { toast('请先选中要复制的文本', 'error'); return; }
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+  if (ok) { toast('已复制'); return; }
+  navigator.clipboard.writeText(text).then(() => toast('已复制')).catch(() => toast('复制失败', 'error'));
+}
+async function doPaste() {
+  const r = await window.api.clipboardRead();
+  if (!r || !r.text) { toast('剪贴板没有文本内容', 'error'); return; }
+  const before = vditor.getValue().length;
+  vditor.insertValue(r.text);
+  if (vditor.getValue().length === before) appendToDoc(r.text);
+  scheduleSave(); toast('已粘贴');
 }
 
-// ---- 模态框系统 ----
+async function newFile(dir) {
+  const name = await promptModal('新建 md 文件', '未命名', '输入文件名（无需扩展名）');
+  if (!name) return;
+  try { const rel = await window.api.createFile(dir, name); await refreshTree(); await openFile(rel); toast('已创建 ' + rel); } catch (e) { toast(e.message, 'error'); }
+}
+async function newFolder(dir) {
+  const name = await promptModal('新建文件夹', '新建文件夹', '输入文件夹名');
+  if (!name) return;
+  try { const rel = await window.api.createFolder(dir, name); expanded.add(rel); await refreshTree(); toast('已创建文件夹'); } catch (e) { toast(e.message, 'error'); }
+}
+function renameInline(n) {
+  if (isMirrorRel(n.rel) && !mirrorCan) { mirrorReadonlyTip(); return; } // 只读镜像不可改名
+  const row = treeEl.querySelector('.tree-item[data-rel="' + CSS.escape(n.rel) + '"]');
+  if (!row) return;
+  const nameEl = row.querySelector('.tname');
+  const input = document.createElement('input'); input.className = 'rename';
+  input.value = n.type === 'file' ? n.name.replace(/\.md$/i, '') : n.name;
+  nameEl.replaceWith(input); input.focus(); input.select();
+  let done = false;
+  const commit = async () => {
+    if (done) return; done = true;
+    const v = input.value.trim();
+    if (!v || v === input.defaultValue) { refreshTree(); return; }
+    try {
+      const newRel = await window.api.rename(n.rel, v);
+      if (currentFile === n.rel) { currentFile = newRel; window.api.setCurrentFile(newRel); currentNameEl.textContent = newRel; localStorage.setItem('lastFile', newRel); }
+      await refreshTree(); toast('已重命名');
+    } catch (e) { toast(e.message, 'error'); refreshTree(); }
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { done = true; refreshTree(); } });
+  input.addEventListener('blur', commit);
+}
+async function trashNode(n) {
+  if (isMirrorRel(n.rel) && !mirrorCan) { mirrorReadonlyTip(); return; } // 只读镜像不可删除
+  const ok = await confirmModal('删除确认', '确定删除「' + esc(n.name) + '」吗？' + (n.type === 'dir' ? '文件夹内所有内容都会删除。' : '') + '删除后可从系统回收站恢复。');
+  if (!ok) return;
+  try {
+    await window.api.trash(n.rel);
+    if (currentFile === n.rel || currentFile.startsWith(n.rel + '/')) { currentFile = ''; window.api.setCurrentFile(''); currentNameEl.textContent = '未打开文件'; editorWrap.classList.remove('has-file'); vditor.setValue(''); }
+    await refreshTree(); toast('已删除（可在回收站恢复）');
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function trashMany(rels) {
+  const list = topLevelRels(rels); // 去掉被父目录包含的重复项
+  if (!mirrorCan && list.some((r) => isMirrorRel(r))) { mirrorReadonlyTip(); return; } // 只读镜像不可删除
+  const ok = await confirmModal('删除确认', '确定删除选中的 ' + list.length + ' 项吗？删除后可在系统回收站恢复。');
+  if (!ok) return;
+  let done = 0;
+  for (const rel of list) {
+    try {
+      await window.api.trash(rel);
+      done++;
+      if (currentFile === rel || currentFile.startsWith(rel + '/')) { // 删到当前打开的文件/所在目录
+        currentFile = ''; window.api.setCurrentFile(''); currentNameEl.textContent = '未打开文件';
+        editorWrap.classList.remove('has-file'); vditor.setValue(''); docPathEl.classList.add('hidden'); docAbsPath = '';
+      }
+    } catch (e) { toast(e.message, 'error'); }
+  }
+  clearMultiSel();
+  await refreshTree();
+  if (done) toast('已删除 ' + done + ' 项（可在回收站恢复）');
+}
+
 function showModal(title, bodyHTML, onOk, triggerEl) {
-  modalTitle.textContent = title; // 标题
-  modalBody.innerHTML = bodyHTML; // 内容
-  modalOkCb = onOk; // 确定回调
-  modalMask.classList.remove('hidden'); // 先显示（拿到布局尺寸才能算缩放原点）
-  const m = document.getElementById('modal'); // 对话框本体
-  if (triggerEl && triggerEl.getBoundingClientRect) { // 从触发按钮原位放大
-    const r = triggerEl.getBoundingClientRect(); // 按钮位置
-    const mr = m.getBoundingClientRect(); // 对话框位置
-    if (mr.width > 0 && mr.height > 0) { // 已布局才可计算
-      m.style.transformOrigin = (r.left + r.width / 2 - mr.left) + 'px ' + (r.top + r.height / 2 - mr.top) + 'px'; // 缩放原点对准按钮中心
-      m.animate([{ transform: 'scale(0.12)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 300, easing: 'cubic-bezier(.34,1.56,.64,1)' }); // 由按钮处弹出并无回弹过冲
-      return; // 完成
+  modalTitle.textContent = title;
+  modalBody.innerHTML = bodyHTML;
+  modalOkCb = onOk;
+  modalMask.classList.remove('hidden');
+  const m = document.getElementById('modal');
+  if (triggerEl && triggerEl.getBoundingClientRect) {
+    const r = triggerEl.getBoundingClientRect(), mr = m.getBoundingClientRect();
+    if (mr.width > 0 && mr.height > 0) {
+      m.style.transformOrigin = (r.left + r.width / 2 - mr.left) + 'px ' + (r.top + r.height / 2 - mr.top) + 'px';
+      m.animate([{ transform: 'scale(0.12)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 300, easing: 'cubic-bezier(.34,1.56,.64,1)' });
+      return;
     }
   }
-  m.style.transformOrigin = 'center center'; // 无触发元素则从中心放大
-  m.animate([{ transform: 'scale(0.94)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 200, easing: 'ease-out' }); // 轻微放大淡入
+  m.style.transformOrigin = 'center center';
+  m.animate([{ transform: 'scale(0.94)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], { duration: 200, easing: 'ease-out' });
 }
-let modalCloseTimer = null; // 关闭动画定时器（防连续开关错乱）
+let modalCloseTimer = null;
 function hideModal() {
-  clearTimeout(modalCloseTimer); // 清旧定时器
-  modalOkCb = null; // 清回调
-  if (modalMask.classList.contains('hidden')) return; // 已关闭则忽略
-  const m = document.getElementById('modal'); // 对话框本体
-  m.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(0.9)', opacity: 0 }], { duration: 160, easing: 'ease-in', fill: 'forwards' }); // 原路缩回
-  modalCloseTimer = setTimeout(() => { modalMask.classList.add('hidden'); m.getAnimations().forEach((a) => a.cancel()); m.style.transformOrigin = ''; }, 160); // 动画结束后真正隐藏并清理
+  clearTimeout(modalCloseTimer);
+  modalOkCb = null;
+  if (modalMask.classList.contains('hidden')) return;
+  const m = document.getElementById('modal');
+  m.animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(0.9)', opacity: 0 }], { duration: 160, easing: 'ease-in', fill: 'forwards' });
+  modalCloseTimer = setTimeout(() => { modalMask.classList.add('hidden'); m.getAnimations().forEach((a) => a.cancel()); m.style.transformOrigin = ''; }, 160);
 }
-// ESC 关闭模态框（设置页/输入框/确认框通用）；输入类模态同时把 Promise 置为取消
-document.addEventListener('keydown', (e) => { // 全局键盘监听
-  if (e.key !== 'Escape') return; // 只处理 ESC
-  const panel = document.getElementById('model-panel'); // 模型候选面板
-  if (panel && !panel.classList.contains('hidden')) { panel.classList.add('hidden'); e.stopPropagation(); return; } // 有下拉面板先关面板（不关模态）
-  if (!ctxMenu.classList.contains('hidden') && ctxMenu.style.display === 'block') { hideCtxMenu(); return; } // 有右键菜单先关菜单
-  if (modalMask.classList.contains('hidden')) return; // 无模态框不处理
-  hideModal(); // 关闭模态框
-  if (promptResolve) { const r = promptResolve; promptResolve = null; r(null); } // 输入/确认模态按取消处理（resolve null/false）
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const panel = document.getElementById('model-panel');
+  if (panel && !panel.classList.contains('hidden')) { panel.classList.add('hidden'); e.stopPropagation(); return; }
+  if (!ctxMenu.classList.contains('hidden') && ctxMenu.style.display === 'block') { hideCtxMenu(); return; }
+  if (modalMask.classList.contains('hidden')) return;
+  hideModal();
+  if (promptResolve) { const r = promptResolve; promptResolve = null; r(null); }
 });
-modalOk.addEventListener('click', async () => { // 确定
-  if (modalOkCb) { const r = await modalOkCb(); if (r === false) return; } // 回调返回 false 阻止关闭
+modalOk.addEventListener('click', async () => { if (modalOkCb) { const r = await modalOkCb(); if (r === false) return; } hideModal(); });
+modalCancel.addEventListener('click', () => { hideModal(); if (promptResolve) { promptResolve(null); promptResolve = null; } });
+modalMask.addEventListener('click', (e) => { // 点遮罩空白处等同取消
+  if (e.target !== modalMask) return; // 点在对话框内部不处理
   hideModal(); // 关闭
+  if (promptResolve) { promptResolve(null); promptResolve = null; } // 输入/确认模态按取消处理
 });
-modalCancel.addEventListener('click', () => { hideModal(); if (promptResolve) { promptResolve(null); promptResolve = null; } }); // 取消并 resolve null
-// 输入模态：返回 Promise<string|null>
 function promptModal(title, def, placeholder) {
-  return new Promise((resolve) => { // 包装 Promise
-    promptResolve = resolve; // 记录 resolve 供取消用
-    showModal(title, '<div class="field"><input type="text" id="prompt-input" value="' + esc(def) + '" placeholder="' + esc(placeholder || '') + '"></div>', () => { // 输入框
-      const v = document.getElementById('prompt-input').value.trim(); // 取值
-      if (!v) { toast('名称不能为空', 'error'); return false; } // 空值阻止
-      promptResolve = null; resolve(v); // 成功 resolve
+  return new Promise((resolve) => {
+    promptResolve = resolve;
+    showModal(title, '<div class="field"><input type="text" id="prompt-input" value="' + esc(def) + '" placeholder="' + esc(placeholder || '') + '"></div>', () => {
+      const v = document.getElementById('prompt-input').value.trim();
+      if (!v) { toast('名称不能为空', 'error'); return false; }
+      promptResolve = null; resolve(v);
     });
-    const inp = document.getElementById('prompt-input'); // 输入框元素
-    inp.focus(); inp.select(); // 聚焦全选
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') modalOk.click(); }); // Enter 提交
+    const inp = document.getElementById('prompt-input'); inp.focus(); inp.select();
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') modalOk.click(); });
   });
 }
-// 确认模态：返回 Promise<boolean>
 function confirmModal(title, messageHTML) {
-  return new Promise((resolve) => { // 包装 Promise
-    promptResolve = resolve; // 取消时 resolve null（按 falsy 处理）
-    showModal(title, '<div style="line-height:1.7">' + messageHTML + '</div>', () => { promptResolve = null; resolve(true); }); // 确定 resolve true
+  return new Promise((resolve) => {
+    promptResolve = resolve;
+    showModal(title, '<div style="line-height:1.7">' + messageHTML + '</div>', () => { promptResolve = null; resolve(true); });
   });
 }
 
-// ---- 设置页 ----
 async function openSettings(triggerEl) {
-  const s = await window.api.getSettings(); // 读当前设置
-  const sc = s.shortcuts; // 快捷键节
-  const body = // 设置表单 HTML
+  const s = await window.api.getSettings();
+  const sc = s.shortcuts;
+  let cc = 0; // 冲突副本数量
+  try { cc = await window.api.conflictCount(); } catch (e) { cc = 0; }
+  const body =
     '<div class="section-title" style="margin-top:0;border-top:none;padding-top:0">全局快捷键（点击输入框后按组合键，Backspace 清除禁用）</div>' +
     shortcutField('shot', '截图', sc.shot) + shortcutField('record', '录制屏幕（录制中再按停止）', sc.record) +
-    shortcutField('clip', '网页剪藏', sc.clip) + shortcutField('show', '显示/隐藏主窗口', sc.show) +
+    shortcutField('clip', '摘录网址', sc.clip) + shortcutField('longshot', '长截图（网页整页）', sc.longshot) +
+    shortcutField('show', '显示/隐藏主窗口', sc.show) +
+    '<div class="section-title">悬浮窗</div>' +
+    '<div class="field"><label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#374151"><input type="checkbox" id="set-floatbar"' + (s.floatbar !== false ? ' checked' : '') + '>最小化主窗口时在屏幕边缘显示悬浮操作条</label><div class="hint">关闭后最小化只隐藏到托盘，用托盘菜单或「显示/隐藏」快捷键唤回</div></div>' +
+    '<div class="section-title">局域网同步（手机连同一 Wi-Fi）</div>' +
+    '<div class="field"><label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#374151"><input type="checkbox" id="set-sync"' + (s.sync && s.sync.enabled ? ' checked' : '') + '>开启同步服务，允许手机读取与写入笔记库</label>' +
+    '<label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#374151;margin-top:6px"><input type="checkbox" id="set-sync-auto"' + (!(s.sync && s.sync.auto === false) ? ' checked' : '') + '>允许手机端自动同步（手机端也必须勾选「打开应用时自动同步」）</label>' +
+    '<div class="row" style="margin-top:8px"><input type="text" id="set-sync-port" value="' + esc(String((s.sync && s.sync.port) || 47821)) + '" placeholder="端口，默认 47821"><button class="pick-btn" id="sync-token-gen" type="button">生成配对码</button></div>' +
+    '<div class="row" style="margin-top:8px"><input type="text" id="set-sync-token" value="' + esc((s.sync && s.sync.token) || '') + '" placeholder="配对码（手机端填同一个；留空则不校验）"></div>' +
+    '<div class="row" style="margin-top:8px"><button class="pick-btn" id="sync-qr" type="button">生成配对二维码</button><span style="font-size:12px;color:#6b7280">手机端设置里点「扫码配对」直接扫此码</span></div>' +
+    '<div id="sync-qr-box" class="hidden" style="margin-top:8px;text-align:center"><img id="sync-qr-img" alt="配对二维码" style="width:180px;height:180px;border-radius:8px"><div class="hint" id="sync-qr-text"></div></div>' +
+    '<div class="row" style="margin-top:8px"><button class="pick-btn" id="clean-conflicts" type="button"' + (cc ? '' : ' disabled') + '>🧹 清理冲突副本（' + cc + ' 个）</button><span class="hint" style="margin:0">清理历史遗留的 *.conflict-* 副本（移入系统回收站）</span></div>' +
+    '<div class="hint" id="sync-status">正在读取服务状态…</div></div>' +
+    '<div class="section-title">摘录：需登录的网站</div>' +
+    '<div class="field"><div class="row"><input type="text" id="set-login-url" placeholder="https://blog.csdn.net"><button class="pick-btn" id="btn-login-site" type="button">打开登录窗口</button></div>' +
+    '<div class="hint">CSDN、公众号等要登录才看全文的站点：在这里登录一次，登录状态会保存在本机，之后「摘录」直接复用</div></div>' +
     '<div class="section-title">笔记本目录</div>' +
     '<div class="field"><div class="row"><input type="text" id="set-dir" value="' + esc(s.notebookDir || info.notebookDir) + '"><button class="pick-btn" id="pick-dir">选择…</button></div><div class="hint">md 文件与 assets 附件都保存在此目录</div></div>' +
     '<div class="section-title">翻译通道</div>' +
@@ -682,306 +815,314 @@ async function openSettings(triggerEl) {
     '<div class="field"><label>API 地址 baseUrl</label><input type="text" id="set-base" value="' + esc(s.api.baseUrl) + '"><div class="hint">如百炼兼容模式 https://dashscope.aliyuncs.com/compatible-mode/v1</div></div>' +
     '<div class="field"><label>API 密钥（只存本机，不会上传）</label><input type="password" id="set-key" value="' + esc(s.api.apiKey) + '" placeholder="sk-…"></div>' +
     '<div class="field"><label>翻译模型</label><div class="row model-row"><input type="text" id="set-model" value="' + esc(s.api.model) + '" placeholder="填入密钥后自动获取，也可手动输入" autocomplete="off"><button class="pick-btn" id="fetch-models" type="button">获取列表</button><div id="model-panel" class="model-panel hidden"></div></div><div class="hint" id="model-hint">填入 API 地址与密钥后自动获取可用模型</div></div>' +
-    '<div class="field"><label>语音转写模型</label><input type="text" id="set-asr" value="' + esc(s.api.asrModel) + '"><div class="hint">百炼填 qwen-audio-3.0-asr-flash（走原生接口）；其它服务需支持 /audio/transcriptions</div></div>';
-  showModal('设置', body, async () => { // 确定保存
-    const dirVal = val('set-dir'); // 目录输入框值
-    const ns = { // 组装新设置
-      shortcuts: { shot: val('sc-shot'), record: val('sc-record'), clip: val('sc-clip'), show: val('sc-show') }, // 收集快捷键
-      notebookDir: (!s.notebookDir && dirVal === info.notebookDir) ? '' : dirVal, // 未自定义且未改动时保持空（不钉死默认值，默认目录随版本演进）
-      api: { baseUrl: val('set-base'), apiKey: val('set-key'), model: val('set-model'), asrModel: val('set-asr'), translator: (document.querySelector('input[name="tr-mode"]:checked') || {}).value || 'api' } // API 配置（含翻译通道）
+    '<div class="field"><label>语音转写模型</label><div class="row model-row"><input type="text" id="set-asr" value="' + esc(s.api.asrModel) + '" placeholder="可点「获取列表」后下拉选择，也可手动输入" autocomplete="off"><button class="pick-btn" id="fetch-asr-models" type="button">获取列表</button><div id="asr-model-panel" class="model-panel hidden"></div></div><div class="hint" id="asr-model-hint">与翻译模型共用同一服务，获取后可从下拉框选择转写模型</div><div class="hint">百炼填 qwen-audio-3.0-asr-flash（走原生接口）；其它服务需支持 /audio/transcriptions</div></div>';
+  showModal('设置', body, async () => {
+    const dirVal = val('set-dir');
+    const ns = {
+      shortcuts: { shot: val('sc-shot'), record: val('sc-record'), clip: val('sc-clip'), longshot: val('sc-longshot'), show: val('sc-show') },
+      floatbar: document.getElementById('set-floatbar').checked,
+      notebookDir: (!s.notebookDir && dirVal === info.notebookDir) ? '' : dirVal,
+      api: { baseUrl: val('set-base'), apiKey: val('set-key'), model: val('set-model'), asrModel: val('set-asr'), translator: (document.querySelector('input[name="tr-mode"]:checked') || {}).value || 'api' },
+      sync: { enabled: document.getElementById('set-sync').checked, auto: document.getElementById('set-sync-auto').checked, port: parseInt(val('set-sync-port'), 10) || 47821, token: val('set-sync-token') }
     };
-    await window.api.saveSettings(ns); // 保存（主进程重注册快捷键）
-    info = await window.api.appInfo(); // 刷新应用信息（目录可能变）
-    updateBase(); await refreshTree(); // 更新基准与树
-    await refreshShortcutWarn(); // 快捷键可能变了/冲突了，刷新顶部警示条
-    toast('设置已保存，快捷键已生效'); // 提示
-  }, triggerEl); // 从触发按钮原位放大展开（无触发元素则居中放大）
-  // 绑定快捷键录入框
-  await refreshShortcutStates(); // 显示每个快捷键当前的注册状态（是否被占用）
-  for (const inp of modalBody.querySelectorAll('.shortcut')) { // 遍历四个输入框
-    inp.addEventListener('keydown', (e) => { // 按键录制
-      e.preventDefault(); // 阻止默认行为
-      if (e.key === 'Escape') { inp.blur(); return; } // Esc 退出录入
-      if (e.key === 'Backspace' || e.key === 'Delete') { inp.value = ''; return; } // 清除=禁用
-      if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return; // 纯修饰键不录入
-      const parts = []; // 组合键 parts
-      if (e.ctrlKey) parts.push('Ctrl'); // Ctrl 修饰
-      if (e.altKey) parts.push('Alt'); // Alt 修饰
-      if (e.shiftKey) parts.push('Shift'); // Shift 修饰
-      parts.push(e.key.length === 1 ? e.key.toUpperCase() : e.key); // 主键（单字符大写）
-      inp.value = parts.join('+'); // 写入组合键字符串
+    await window.api.saveSettings(ns);
+    info = await window.api.appInfo();
+    updateBase(); await refreshTree();
+    await refreshShortcutWarn();
+    toast('设置已保存，快捷键已生效');
+  }, triggerEl);
+  await refreshShortcutStates();
+  for (const inp of modalBody.querySelectorAll('.shortcut')) {
+    inp.addEventListener('keydown', (e) => {
+      e.preventDefault();
+      if (e.key === 'Escape') { inp.blur(); return; }
+      if (e.key === 'Backspace' || e.key === 'Delete') { inp.value = ''; return; }
+      if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+      const parts = [];
+      if (e.ctrlKey) parts.push('Ctrl');
+      if (e.altKey) parts.push('Alt');
+      if (e.shiftKey) parts.push('Shift');
+      parts.push(e.key.length === 1 ? e.key.toUpperCase() : e.key);
+      inp.value = parts.join('+');
     });
   }
-  document.getElementById('pick-dir').addEventListener('click', async () => { // 选择目录按钮
-    const d = await window.api.pickDir(); // 打开系统目录对话框
-    if (d) document.getElementById('set-dir').value = d; // 回填
+  document.getElementById('pick-dir').addEventListener('click', async () => { const d = await window.api.pickDir(); if (d) document.getElementById('set-dir').value = d; });
+  // 摘录登录：打开共用会话的登录窗口，登录后摘录自动带上登录状态
+  document.getElementById('btn-login-site').addEventListener('click', async () => {
+    const u = document.getElementById('set-login-url').value.trim();
+    try {
+      await window.api.loginSite(u);
+      toast('已打开登录窗口：登录完成后关闭它即可');
+    } catch (e) { toast('打开失败：' + e.message, 'error'); }
   });
-  // ---- 模型列表：填入密钥后自动拉取，也可点按钮手动刷新（结果填入 datalist 供下拉选择）----
-  let modelsLoading = false; // 防并发重复请求
-  let modelList = []; // 当前可用模型候选（自定义下拉数据源，原生 datalist 无法滚动故自绘）
-  let panelFilter = false; // 面板是否处于"输入过滤"模式（false=点开显示全部）
-  // 渲染候选面板：max-height + overflow 可滚轮；输入时按关键词过滤
-  const renderPanel = () => {
-    const panel = document.getElementById('model-panel'); // 面板容器
-    const input = document.getElementById('set-model'); // 模型输入框
-    if (!panel || !input) return; // 元素缺失（模态已关）直接返回
-    const kw = panelFilter ? (input.value || '').trim().toLowerCase() : ''; // 仅在输入模式过滤
-    const list = modelList.filter((m) => !kw || m.toLowerCase().includes(kw)); // 过滤候选
-    panel.innerHTML = list.length // 有候选则逐条渲染
-      ? list.map((m) => '<div class="model-opt" data-v="' + esc(m) + '">' + esc(m) + '</div>').join('')
-      : '<div class="model-empty">' + (modelList.length ? '无匹配模型' : '尚无模型列表，请点「获取列表」') + '</div>'; // 空态提示
-    panel.classList.remove('hidden'); // 显示面板
-    panel.scrollTop = 0; // 每次重绘回到顶部
+  // 局域网同步：随机 6 位配对码 + 状态刷新（服务在保存设置后按新配置重启）
+  document.getElementById('sync-token-gen').addEventListener('click', () => {
+    document.getElementById('set-sync-token').value = String(Math.floor(100000 + Math.random() * 900000));
+  });
+  // 生成配对二维码：手机端扫码即可自动填地址与配对码
+  document.getElementById('sync-qr').addEventListener('click', async () => {
+    const box = document.getElementById('sync-qr-box');
+    const img = document.getElementById('sync-qr-img');
+    const cap = document.getElementById('sync-qr-text');
+    const r = await window.api.syncPairing();
+    if (!r || !r.qr) { toast('二维码生成失败，请先保存设置并开启同步服务', 'error'); return; }
+    img.src = r.qr;
+    cap.textContent = '手机连同一 Wi-Fi 后扫码：' + r.host + ':' + r.port + (r.token ? '（含配对码）' : '（免配对码）');
+    box.classList.remove('hidden');
+  });
+  document.getElementById('clean-conflicts').addEventListener('click', async () => {
+    const ok = await confirmModal('清理冲突副本', '确定把本机的 ' + cc + ' 个 *.conflict-* 冲突副本移入系统回收站吗？<br>只会清理本机文件，不会影响两端正常同步。');
+    if (!ok) return;
+    hideModal(); // 确认框会顶掉设置页，先关闭再执行
+    try {
+      const n = await window.api.cleanConflicts();
+      await refreshTree();
+      toast('已清理 ' + n + ' 个冲突副本（可在系统回收站恢复）');
+    } catch (e) { toast('清理失败：' + e.message, 'error'); }
+  });
+  const refreshSyncStatus = async () => {
+    const el = document.getElementById('sync-status');
+    if (!el) return;
+    const st = await window.api.syncStatus();
+    if (!st.running) { el.textContent = st.enabled ? ('服务未运行：' + (st.error || '正在启动')) : '未开启'; return; }
+    const addr = (st.addresses || []).map((a) => a + ':' + st.port).join(' / ') || ('本机:' + st.port);
+    el.textContent = '服务运行中 · ' + addr + (st.mdns ? ' · mDNS 已广播' : ' · 未广播（可手输地址）') + (st.token ? ' · 需配对码' : ' · 免配对码');
   };
-  const closePanel = () => { const p = document.getElementById('model-panel'); if (p) p.classList.add('hidden'); }; // 关闭面板
-  const fetchModels = async (silent) => {
-    if (modelsLoading) return; // 正在请求则忽略
-    const base = val('set-base'), key = val('set-key'); // 取当前输入框值（未保存也能试）
-    const hint = document.getElementById('model-hint'); // 提示文字元素
-    if (!key) { if (!silent) toast('请先填写 API 密钥', 'error'); return; } // 无密钥不请求
-    modelsLoading = true; // 置请求中
-    hint.textContent = '正在获取模型列表…'; // 进度提示
-    const r = await window.api.listModels({ baseUrl: base, apiKey: key }); // 调主进程拉取
-    modelsLoading = false; // 复位
-    if (!r.ok) { hint.textContent = '获取失败：' + r.error; return; } // 失败把原因显示在提示行（不弹窗打断输入）
-    modelList = r.models; // 保存候选
-    hint.textContent = '已获取 ' + r.models.length + ' 个模型，点击输入框可下拉翻选（滚轮可滚）'; // 成功提示
-    const cur = document.getElementById('set-model'); // 模型输入框
-    if (cur && !cur.value && r.models.length) cur.value = r.models[0]; // 原来为空则默认选第一个
-    panelFilter = false; // 打开面板时先显示全部
-    if (!silent) { renderPanel(); toast('已获取 ' + r.models.length + ' 个模型'); } // 手动刷新后直接展开面板
+  await refreshSyncStatus();
+  let modelsLoading = false, modelList = [];
+  const modelTargets = [
+    { input: 'set-model', panel: 'model-panel', hint: 'model-hint', btn: 'fetch-models', filtering: false },
+    { input: 'set-asr', panel: 'asr-model-panel', hint: 'asr-model-hint', btn: 'fetch-asr-models', filtering: false }
+  ];
+  const renderPanel = (cfg) => {
+    const panel = document.getElementById(cfg.panel), input = document.getElementById(cfg.input);
+    if (!panel || !input) return;
+    const kw = cfg.filtering ? (input.value || '').trim().toLowerCase() : '';
+    const list = modelList.filter((m) => !kw || m.toLowerCase().includes(kw));
+    panel.innerHTML = list.length ? list.map((m) => '<div class="model-opt" data-v="' + esc(m) + '">' + esc(m) + '</div>').join('') : '<div class="model-empty">' + (modelList.length ? '无匹配模型' : '尚无模型列表，请点「获取列表」') + '</div>';
+    panel.classList.remove('hidden'); panel.scrollTop = 0;
   };
-  document.getElementById('fetch-models').addEventListener('click', () => fetchModels(false)); // 按钮手动刷新
-  // 点击输入框：显示全部候选（已打开则收起）
-  const modelInput = document.getElementById('set-model'); // 模型输入框
-  modelInput.addEventListener('mousedown', (e) => { // 用 mousedown 抢在焦点前处理
-    e.preventDefault(); // 防止失焦导致面板立刻关闭
-    if (!modelList.length) { fetchModels(true); return; } // 还没候选则先拉取
-    const panel = document.getElementById('model-panel'); // 面板
-    if (!panel.classList.contains('hidden')) { closePanel(); return; } // 已展开则收起（切换）
-    modelInput.focus(); // 保持输入焦点
-    panelFilter = false; // 展开全部
-    renderPanel(); // 渲染
-  });
-  modelInput.addEventListener('input', () => { // 输入时过滤
-    if (!modelList.length) return; // 无候选不处理
-    panelFilter = true; // 进入过滤模式
-    renderPanel(); // 重绘
-  });
-  // 候选点击：填入并关闭
-  document.getElementById('model-panel').addEventListener('mousedown', (e) => { // 用 mousedown 抢先于失焦
-    const opt = e.target.closest('.model-opt'); // 命中的候选项
-    if (!opt) return; // 非候选项忽略（含空态）
-    e.preventDefault(); // 保持焦点
-    modelInput.value = opt.dataset.v; // 填入模型名
-    closePanel(); // 关闭面板
-  });
-  // 点击面板与输入框以外区域：关闭面板
-  document.addEventListener('mousedown', (e) => { // 全局点击
-    const panel = document.getElementById('model-panel'); // 面板
-    if (!panel || panel.classList.contains('hidden')) return; // 未展开忽略
-    if (e.target === modelInput || panel.contains(e.target) || e.target.id === 'fetch-models') return; // 面板/输入框/刷新按钮内不关
-    closePanel(); // 其他位置关闭
-  });
-  // 密钥或地址变化（失焦/回车）后自动拉取，避免每次按键都发请求
-  for (const id of ['set-key', 'set-base']) { // 两个依赖字段
-    const el = document.getElementById(id); // 取元素
-    el.addEventListener('change', () => fetchModels(true)); // 变更后静默自动拉取
+  const closePanel = (cfg) => { const p = document.getElementById(cfg.panel); if (p) p.classList.add('hidden'); };
+  const closeAllPanels = () => { modelTargets.forEach(closePanel); };
+  const fetchModels = async (silent, triggerCfg) => {
+    if (modelsLoading) return;
+    const base = val('set-base'), key = val('set-key');
+    const hints = modelTargets.map((c) => document.getElementById(c.hint));
+    if (!key) { if (!silent) toast('请先填写 API 密钥', 'error'); return; }
+    modelsLoading = true;
+    hints.forEach((h) => { if (h) h.textContent = '正在获取模型列表…'; });
+    const r = await window.api.listModels({ baseUrl: base, apiKey: key });
+    modelsLoading = false;
+    if (!r.ok) { hints.forEach((h) => { if (h) h.textContent = '获取失败：' + r.error; }); return; }
+    modelList = r.models;
+    const msg = '已获取 ' + r.models.length + ' 个模型，点击输入框可下拉翻选（滚轮可滚）';
+    hints.forEach((h) => { if (h) h.textContent = msg; });
+    for (const cfg of modelTargets) { const cur = document.getElementById(cfg.input); if (cur && !cur.value && r.models.length) cur.value = r.models[0]; }
+    if (!silent) { const t = triggerCfg || modelTargets[0]; t.filtering = false; renderPanel(t); toast('已获取 ' + r.models.length + ' 个模型'); }
+  };
+  for (const cfg of modelTargets) {
+    const input = document.getElementById(cfg.input), panel = document.getElementById(cfg.panel), btn = document.getElementById(cfg.btn);
+    btn.addEventListener('click', () => fetchModels(false, cfg));
+    input.addEventListener('mousedown', (e) => {
+      e.preventDefault(); closeAllPanels();
+      if (!modelList.length) { fetchModels(true); return; }
+      if (!panel.classList.contains('hidden')) { closePanel(cfg); return; }
+      input.focus(); cfg.filtering = false; renderPanel(cfg);
+    });
+    input.addEventListener('input', () => { if (!modelList.length) return; cfg.filtering = true; renderPanel(cfg); });
+    panel.addEventListener('mousedown', (e) => {
+      const opt = e.target.closest('.model-opt');
+      if (!opt) return;
+      e.preventDefault(); input.value = opt.dataset.v; closePanel(cfg);
+    });
   }
-  if (val('set-key')) fetchModels(true); // 打开设置页时若已有密钥，立即自动拉取一次
-  // ---- AI 配置档案：保存 / 下拉选择 / 自动填入 / 一键启用 / 删除（放在模型面板逻辑之后，依赖 closePanel 与 modelList）----
-  let profiles = Array.isArray(s.apiProfiles) ? s.apiProfiles.slice() : []; // 当前档案列表（内存副本）
-  const profSelect = document.getElementById('prof-select'); // 档案下拉框
-  const profHint = document.getElementById('prof-hint'); // 档案提示行
-  const renderProfiles = (selectedId) => { // 渲染下拉选项
-    profSelect.innerHTML = '<option value="">（未选择）</option>' + profiles.map((p) => '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>').join(''); // 未选择项 + 各档案
-    if (selectedId) profSelect.value = selectedId; // 保持选中态
-  };
-  renderProfiles(''); // 初始渲染
-  // 选择档案：自动填入各输入框（不改变生效配置，需再点"启用"）
+  document.addEventListener('mousedown', (e) => {
+    if (modelTargets.every((c) => { const p = document.getElementById(c.panel); return !p || p.classList.contains('hidden'); })) return;
+    const inTarget = modelTargets.some((c) => { const p = document.getElementById(c.panel), b = document.getElementById(c.btn); return e.target === document.getElementById(c.input) || (p && p.contains(e.target)) || e.target === b; });
+    if (!inTarget) closeAllPanels();
+  });
+  for (const id of ['set-key', 'set-base']) { const el = document.getElementById(id); el.addEventListener('change', () => fetchModels(true)); }
+  if (val('set-key')) fetchModels(true);
+  let profiles = Array.isArray(s.apiProfiles) ? s.apiProfiles.slice() : [];
+  const profSelect = document.getElementById('prof-select'), profHint = document.getElementById('prof-hint');
+  const renderProfiles = (selectedId) => { profSelect.innerHTML = '<option value="">（未选择）</option>' + profiles.map((p) => '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>').join(''); if (selectedId) profSelect.value = selectedId; };
+  renderProfiles('');
   profSelect.addEventListener('change', () => {
-    const p = profiles.find((x) => x.id === profSelect.value); // 找到选中档案
-    if (!p) { profHint.textContent = '选下拉自动填入下方输入框，点「启用此配置」立即切换生效'; return; } // 未选择时恢复默认提示
-    document.getElementById('set-base').value = p.baseUrl || ''; // 填入地址
-    document.getElementById('set-key').value = p.apiKey || ''; // 填入密钥
-    document.getElementById('set-model').value = p.model || ''; // 填入翻译模型
-    document.getElementById('set-asr').value = p.asrModel || ''; // 填入转写模型
-    modelList = []; // 地址可能变了，模型候选需重新获取
-    closePanel(); // 收起模型候选面板
-    profHint.textContent = '已填入配置「' + p.name + '」，点「启用此配置」生效'; // 提示下一步
-  });
-  // 保存当前输入框内容为新档案（同名则覆盖），并立即持久化（一键保存）
-  document.getElementById('prof-save').addEventListener('click', async () => {
-    const nameInput = document.getElementById('prof-name'); // 名称输入框
-    const name = (nameInput.value || '').trim(); // 取名称
-    if (!name) { toast('请先填写配置名称', 'error'); nameInput.focus(); return; } // 必须有名字
-    const cfg = { baseUrl: val('set-base'), apiKey: val('set-key'), model: val('set-model'), asrModel: val('set-asr') }; // 当前输入框内容
-    if (!cfg.baseUrl) { toast('请先填写 API 地址', 'error'); return; } // 地址必填
-    const exist = profiles.find((x) => x.name === name); // 同名档案
-    let savedId; // 最终选中的档案 id
-    if (exist) { Object.assign(exist, cfg); savedId = exist.id; } // 同名覆盖
-    else { const item = { id: 'p' + Date.now(), name, ...cfg }; profiles.push(item); savedId = item.id; } // 新增
-    s.apiProfiles = profiles; // 更新内存快照
-    await window.api.saveSettings({ ...s, apiProfiles: profiles, api: { ...s.api, ...cfg } }); // 立即持久化（含生效配置）
-    renderProfiles(savedId); // 下拉选中刚保存的档案
-    nameInput.value = ''; // 清空名称框
-    profHint.textContent = exist ? '已更新配置「' + name + '」' : '已保存配置「' + name + '」'; // 结果提示
-    toast(exist ? '配置已更新' : '配置已保存'); // 全局提示
-  });
-  // 启用选中的档案：写入输入框 + 立即持久化为生效配置
-  document.getElementById('prof-apply').addEventListener('click', async () => {
-    const p = profiles.find((x) => x.id === profSelect.value); // 选中档案
-    if (!p) { toast('请先在下拉框选择一个配置', 'error'); return; } // 未选择提示
-    document.getElementById('set-base').value = p.baseUrl || ''; // 同步输入框
+    const p = profiles.find((x) => x.id === profSelect.value);
+    if (!p) { profHint.textContent = '选下拉自动填入下方输入框，点「启用此配置」立即切换生效'; return; }
+    document.getElementById('set-base').value = p.baseUrl || '';
     document.getElementById('set-key').value = p.apiKey || '';
     document.getElementById('set-model').value = p.model || '';
     document.getElementById('set-asr').value = p.asrModel || '';
-    const api = { ...s.api, baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model, asrModel: p.asrModel }; // 组装生效配置
-    await window.api.saveSettings({ ...s, apiProfiles: profiles, api }); // 立即持久化并生效
-    s.api = api; // 同步本地快照（避免随后点"确定"覆盖）
-    modelList = []; // 换了服务，旧模型候选失效
-    profHint.textContent = '已启用配置「' + p.name + '」，可关闭设置页直接使用'; // 成功提示
-    toast('已启用配置「' + p.name + '」'); // 全局提示
+    modelList = []; closeAllPanels();
+    profHint.textContent = '已填入配置「' + p.name + '」，点「启用此配置」生效';
   });
-  // 删除选中的档案（配置可重建，不做二次确认以免嵌套弹窗破坏设置页）
+  document.getElementById('prof-save').addEventListener('click', async () => {
+    const nameInput = document.getElementById('prof-name'), name = (nameInput.value || '').trim();
+    if (!name) { toast('请先填写配置名称', 'error'); nameInput.focus(); return; }
+    const cfg = { baseUrl: val('set-base'), apiKey: val('set-key'), model: val('set-model'), asrModel: val('set-asr') };
+    if (!cfg.baseUrl) { toast('请先填写 API 地址', 'error'); return; }
+    const exist = profiles.find((x) => x.name === name);
+    let savedId;
+    if (exist) { Object.assign(exist, cfg); savedId = exist.id; } else { const item = { id: 'p' + Date.now(), name, ...cfg }; profiles.push(item); savedId = item.id; }
+    s.apiProfiles = profiles;
+    await window.api.saveSettings({ ...s, apiProfiles: profiles, api: { ...s.api, ...cfg } });
+    renderProfiles(savedId); nameInput.value = '';
+    profHint.textContent = exist ? '已更新配置「' + name + '」' : '已保存配置「' + name + '」';
+    toast(exist ? '配置已更新' : '配置已保存');
+  });
+  document.getElementById('prof-apply').addEventListener('click', async () => {
+    const p = profiles.find((x) => x.id === profSelect.value);
+    if (!p) { toast('请先在下拉框选择一个配置', 'error'); return; }
+    document.getElementById('set-base').value = p.baseUrl || '';
+    document.getElementById('set-key').value = p.apiKey || '';
+    document.getElementById('set-model').value = p.model || '';
+    document.getElementById('set-asr').value = p.asrModel || '';
+    const api = { ...s.api, baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model, asrModel: p.asrModel };
+    await window.api.saveSettings({ ...s, apiProfiles: profiles, api });
+    s.api = api; modelList = []; closeAllPanels();
+    profHint.textContent = '已启用配置「' + p.name + '」，可关闭设置页直接使用';
+    toast('已启用配置「' + p.name + '」');
+  });
   document.getElementById('prof-del').addEventListener('click', async () => {
-    const p = profiles.find((x) => x.id === profSelect.value); // 选中档案
-    if (!p) { toast('请先选择要删除的配置', 'error'); return; } // 未选择提示
-    profiles = profiles.filter((x) => x.id !== p.id); // 移除
-    s.apiProfiles = profiles; // 更新快照
-    await window.api.saveSettings({ ...s, apiProfiles: profiles }); // 持久化
-    renderProfiles(''); // 重置下拉
-    profHint.textContent = '已删除配置「' + p.name + '」（当前生效配置不受影响）'; // 结果提示
-    toast('已删除配置'); // 全局提示
+    const p = profiles.find((x) => x.id === profSelect.value);
+    if (!p) { toast('请先选择要删除的配置', 'error'); return; }
+    profiles = profiles.filter((x) => x.id !== p.id);
+    s.apiProfiles = profiles;
+    await window.api.saveSettings({ ...s, apiProfiles: profiles });
+    renderProfiles('');
+    profHint.textContent = '已删除配置「' + p.name + '」（当前生效配置不受影响）';
+    toast('已删除配置');
   });
 }
-// 快捷键表单字段 HTML
-function shortcutField(key, label, value) { return '<div class="field"><label>' + label + '</label><input type="text" class="shortcut" id="sc-' + key + '" value="' + esc(value || '') + '" readonly placeholder="点击后按下组合键"><div class="hint shortcut-state" data-key="' + key + '"></div></div>'; } // 只读录入框（含注册状态行）
-// 快捷键中文名映射（界面提示用）
-const SHORTCUT_LABELS = { shot: '截图', record: '录屏', clip: '剪藏', show: '显示/隐藏窗口' };
-// 刷新顶部占用警示条：列出所有注册失败的快捷键，并提供一键修复
+function shortcutField(key, label, value) { return '<div class="field"><label>' + label + '</label><input type="text" class="shortcut" id="sc-' + key + '" value="' + esc(value || '') + '" readonly placeholder="点击后按下组合键"><div class="hint shortcut-state" data-key="' + key + '"></div></div>'; }
+const SHORTCUT_LABELS = { shot: '截图', record: '录屏', clip: '摘录', show: '显示/隐藏窗口' };
 async function refreshShortcutWarn() {
-  const el = document.getElementById('shortcut-warn'); // 警示条容器
-  if (!el) return; // 元素缺失忽略
-  let st; // 注册状态
-  try { st = await window.api.shortcutStatus(); } catch (e) { return; } // 查询失败静默（如刚启动）
-  const bad = Object.entries(st || {}).filter(([, v]) => v && !v.ok); // 注册失败的项
-  if (!bad.length) { el.classList.add('hidden'); return; } // 全部正常则隐藏
-  const names = bad.map(([k, v]) => (SHORTCUT_LABELS[k] || k) + ' ' + v.accel).join('、'); // 拼失败清单
+  const el = document.getElementById('shortcut-warn');
+  if (!el) return;
+  let st;
+  try { st = await window.api.shortcutStatus(); } catch (e) { return; }
+  const bad = Object.entries(st || {}).filter(([, v]) => v && !v.ok);
+  if (!bad.length) { el.classList.add('hidden'); return; }
+  const names = bad.map(([k, v]) => (SHORTCUT_LABELS[k] || k) + ' ' + v.accel).join('、');
   el.innerHTML = '<span class="warn-text">⚠ 这些快捷键被其它软件占用，按下不会触发本软件：<b>' + esc(names) + '</b>（可用下方按钮改用未占用的组合，或点「打开设置」手动改）</span>' +
     '<button class="primary" id="fix-shortcuts">一键改用可用快捷键</button>' +
-    '<button id="warn-open-settings">打开设置</button>'; // 提示 + 两个操作
-  el.classList.remove('hidden'); // 显示
-  document.getElementById('warn-open-settings').addEventListener('click', (e) => openSettings(e.currentTarget)); // 打开设置（从警示条按钮原位放大）
-  document.getElementById('fix-shortcuts').addEventListener('click', async () => { // 一键修复
-    const r = await window.api.shortcutAutofix(); // 主进程尝试备选组合
-    const list = Object.entries(r.fixes || {}).map(([k, v]) => (SHORTCUT_LABELS[k] || k) + ' → ' + v).join('、'); // 改动清单
-    toast(list ? '已改用：' + list : '未找到可用组合，请在设置页手动指定', list ? 'info' : 'error'); // 结果提示
-    await refreshShortcutWarn(); // 刷新警示条
-    await refreshShortcutStates(); // 刷新设置页状态（若打开着）
+    '<button id="warn-open-settings">打开设置</button>';
+  el.classList.remove('hidden');
+  document.getElementById('warn-open-settings').addEventListener('click', (e) => openSettings(e.currentTarget));
+  document.getElementById('fix-shortcuts').addEventListener('click', async () => {
+    const r = await window.api.shortcutAutofix();
+    const list = Object.entries(r.fixes || {}).map(([k, v]) => (SHORTCUT_LABELS[k] || k) + ' → ' + v).join('、');
+    toast(list ? '已改用：' + list : '未找到可用组合，请在设置页手动指定', list ? 'info' : 'error');
+    await refreshShortcutWarn(); await refreshShortcutStates();
   });
 }
-// 刷新设置页各快捷键旁的注册状态
 async function refreshShortcutStates() {
-  let st; // 注册状态
-  try { st = await window.api.shortcutStatus(); } catch (e) { return; } // 查询失败静默
-  for (const node of document.querySelectorAll('.shortcut-state')) { // 遍历状态行
-    const key = node.dataset.key; // 对应快捷键
-    const v = st && st[key]; // 该项状态
-    if (!v) { node.textContent = ''; continue; } // 无状态清空
-    node.textContent = v.disabled ? '已禁用（不注册）' : (v.ok ? '✓ 已生效（若按下无反应，多为被带键盘钩子的软件拦截，如电脑管家的圈选/其它截图工具，换一个组合即可）' : '✗ 被其它软件占用，按下不会触发'); // 状态文案（含钩子冲突提示：这类冲突注册机制检测不到）
-    node.style.color = v.disabled ? '#9ca3af' : (v.ok ? '#059669' : '#dc2626'); // 状态配色
+  let st;
+  try { st = await window.api.shortcutStatus(); } catch (e) { return; }
+  for (const node of document.querySelectorAll('.shortcut-state')) {
+    const key = node.dataset.key, v = st && st[key];
+    if (!v) { node.textContent = ''; continue; }
+    node.textContent = v.disabled ? '已禁用（不注册）' : (v.ok ? '✓ 已生效（若按下无反应，多为被带键盘钩子的软件拦截，如电脑管家的圈选/其它截图工具，换一个组合即可）' : '✗ 被其它软件占用，按下不会触发');
+    node.style.color = v.disabled ? '#9ca3af' : (v.ok ? '#059669' : '#dc2626');
   }
 }
-// 取模态内输入框值
-function val(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; } // 安全取值
+function val(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; }
 
-// ---- 顶部按钮绑定 ----
-// 动作按钮组聚光跟随：鼠标移动时柔光跟着走（后台类界面的边缘照亮效果）
 const actionsEl = document.getElementById('actions');
-actionsEl.addEventListener('pointermove', (e) => { // 指针在按钮组内移动
-  const r = actionsEl.getBoundingClientRect(); // 按钮组位置
-  actionsEl.style.setProperty('--mx', (e.clientX - r.left) + 'px'); // 光斑横向
-  actionsEl.style.setProperty('--my', (e.clientY - r.top) + 'px'); // 光斑纵向
-});
-document.getElementById('btn-new-file').addEventListener('click', () => newFile(currentDir())); // 新建文件（当前目录）
-document.getElementById('btn-new-folder').addEventListener('click', () => newFolder(currentDir())); // 新建文件夹
-document.getElementById('btn-settings').addEventListener('click', (e) => openSettings(e.currentTarget)); // 设置（从该按钮原位放大）
-// ---- 打开本地文件夹 / 自动分类视图 / 返回 ----
-// 清空编辑器（切换目录或视图时用）
+actionsEl.addEventListener('pointermove', (e) => { const r = actionsEl.getBoundingClientRect(); actionsEl.style.setProperty('--mx', (e.clientX - r.left) + 'px'); actionsEl.style.setProperty('--my', (e.clientY - r.top) + 'px'); });
+document.getElementById('btn-new-file').addEventListener('click', () => newFile(currentDir()));
+document.getElementById('btn-new-folder').addEventListener('click', () => newFolder(currentDir()));
+document.getElementById('btn-settings').addEventListener('click', (e) => openSettings(e.currentTarget));
 function clearEditor() {
-  currentFile = ''; // 清当前文件
-  window.api.setCurrentFile(''); // 同步给主进程
-  currentNameEl.textContent = '未打开文件'; // 标题
-  editorWrap.classList.remove('has-file'); // 显示空态
-  vditor.setValue(''); // 清空编辑区
-  docPathEl.classList.add('hidden'); // 隐藏本地路径显示区（无文件不显示）
-  docAbsPath = ''; // 清除本地实际路径记录
+  currentFile = ''; window.api.setCurrentFile(''); currentNameEl.textContent = '未打开文件'; editorWrap.classList.remove('has-file'); vditor.setValue(''); docPathEl.classList.add('hidden'); docAbsPath = '';
 }
-document.getElementById('btn-open-folder').addEventListener('click', async () => { // 打开本地文件夹
-  const r = await window.api.openFolder(); // 系统目录选择
-  if (!r.ok) { if (!r.canceled) toast('打开文件夹失败：' + r.error, 'error'); return; } // 失败/取消
-  classifyMode = false; // 退出分类视图
-  browseInfo = r.roots; // 记录新根
-  clearEditor(); // 清空编辑器（旧文件不在新目录里）
-  await refreshTree(); // 渲染新目录的文件树
-  toast('已打开文件夹，可点 🗂 自动分类按内容归类'); // 提示
+document.getElementById('btn-open-folder').addEventListener('click', async () => {
+  const r = await window.api.openFolder();
+  if (!r.ok) { if (!r.canceled) toast('打开文件夹失败：' + r.error, 'error'); return; }
+  phoneMode = false; browseInfo = r.roots; clearEditor(); await refreshTree();
+  toast('已打开文件夹');
 });
-document.getElementById('btn-classify').addEventListener('click', async () => { // 自动分类视图（虚拟）
-  classifyMode = !classifyMode; // 切换
-  await refreshTree(); // 重渲染
-  if (classifyMode) toast('已按内容自动分类（仅视图分组，文件路径未改变）'); // 说明
+document.getElementById('btn-phone').addEventListener('click', async () => {
+  phoneMode = !phoneMode;
+  await refreshTree();
 });
-document.getElementById('btn-browse-back').addEventListener('click', async () => { // 提示条上的返回
-  if (classifyMode) { classifyMode = false; await refreshTree(); return; } // 先退出分类视图
-  const r = await window.api.resetBrowse(); // 返回笔记库
-  browseInfo = r.roots; // 更新根
-  clearEditor(); // 清空编辑器
-  await refreshTree(); // 渲染笔记库
-  toast('已返回我的笔记'); // 提示
+document.getElementById('btn-browse-back').addEventListener('click', async () => {
+  if (phoneMode) { phoneMode = false; await refreshTree(); return; }
+  const r = await window.api.resetBrowse(); browseInfo = r.roots; clearEditor(); await refreshTree(); toast('已返回我的笔记');
 });
-// 主进程在捕获内容时若自动切回笔记库，这里同步刷新视图
-window.api.onBrowseChanged(async (roots) => {
-  browseInfo = roots; // 更新根信息
-  classifyMode = false; // 退出分类视图
-  await refreshTree(); // 刷新文件树
-});
-document.getElementById('btn-shot').addEventListener('click', () => window.api.shot()); // 截图
-document.getElementById('btn-record').addEventListener('click', () => window.api.record()); // 录屏
-document.getElementById('btn-clip').addEventListener('click', () => window.api.clip()); // 剪藏
-document.getElementById('btn-translate').addEventListener('click', doTranslate); // 翻译
-// “打开文档”：在资源管理器中定位并选中当前文档
-const openDocPath = async () => { // 点击路径文本或按钮，均在资源管理器中定位该文件所在目录
-  if (!docAbsPath) return; // 没有实际路径忽略
-  const r = await window.api.showItem(docAbsPath); // 主进程定位资源管理器
-  if (!r.ok) toast('无法打开所在文件夹：' + (r.error || ''), 'error'); // 失败提示
-};
-btnOpenPath.addEventListener('click', openDocPath); // 按钮点击
-docPathValueEl.addEventListener('click', openDocPath); // 路径文本点击
+window.api.onBrowseChanged(async (roots) => { browseInfo = roots; await refreshTree(); });
+document.getElementById('btn-shot').addEventListener('click', () => window.api.shot());
+document.getElementById('btn-record').addEventListener('click', () => window.api.record());
+// ---- 摘录：输入网址 → 抓网页正文 → 插入当前文档 ----
+async function extractFromUrl() {
+  if (!currentFile) { toast('请先打开一个笔记再摘录', 'error'); return; }
+  const url = await promptModal('摘录', '', '粘贴网址，例如 https://example.com/post');
+  if (!url) return;
+  toast('正在抓取网页…');
+  let r;
+  try { r = await window.api.extractUrl(url); } catch (e) { toast('抓取失败：' + e.message, 'error'); return; }
+  if (!r || !r.ok) { toast((r && r.error) || '抓取失败', 'error'); return; }
+  appendToDoc('\n\n' + r.markdown);
+  if (vditor.getValue().indexOf(r.markdown.slice(0, 80)) < 0) {
+    vditor.setValue(vditor.getValue() + '\n\n' + r.markdown);
+  }
+  await flushSave();
+  toast('已摘录网页正文（' + r.markdown.length + ' 字）');}
+document.getElementById('btn-extract').addEventListener('click', extractFromUrl);
+window.api.onOpenExtract(() => extractFromUrl());
+// ---- 长截图：网址（默认预填剪贴板）→ 确认 → 立即打开网页 → 等 30 秒加载 → 自动下滚拼接一张图 ----
+async function longShotFromPrompt(defText) {
+  const url = await promptModal('长截图', defText, '粘贴网址，例如 https://example.com/post'); // 默认带出剪贴板里的网址
+  if (!url) return;
+  toast('正在打开网址：等待页面加载 30 秒后自动下滚截图…');
+  try { await window.api.longShotUrl(url.trim()); } catch (e) { toast('长截图失败：' + e.message, 'error'); return; }
+  await flushSave(); } // 主进程完成后立即落盘，避免中断丢内容（成功提示由主进程 toast）
+document.getElementById('btn-longshot').addEventListener('click', () => longShotFromPrompt(''));
+window.api.onOpenLongshot((text) => longShotFromPrompt(text)); // 全局快捷键在剪贴板无网址时带文本唤起
+document.getElementById('btn-translate').addEventListener('click', doTranslate);
+const openDocPath = async () => { if (!docAbsPath) return; const r = await window.api.showItem(docAbsPath); if (!r.ok) toast('无法打开所在文件夹：' + (r.error || ''), 'error'); };
+btnOpenPath.addEventListener('click', openDocPath);
+docPathValueEl.addEventListener('click', openDocPath);
 
-// ---- 主进程事件订阅 ----
-window.api.onToast((t) => toast(t.msg, t.kind)); // 主进程提示
-window.api.onOpenSettings(() => openSettings()); // 托盘打开设置（无触发元素，居中放大）
+window.api.onToast((t) => toast(t.msg, t.kind));
+window.api.onOpenSettings(() => openSettings());
+document.getElementById('win-min').addEventListener('click', () => window.api.winMinimize());
+document.getElementById('win-max').addEventListener('click', () => window.api.winMaximize());
+document.getElementById('win-close').addEventListener('click', () => window.api.winClose());
+window.api.onWinState((st) => { const b = document.getElementById('win-max'); if (b) b.textContent = st && st.maximized ? '❐' : '□'; });
+document.getElementById('titlebar-drag').addEventListener('dblclick', () => window.api.winMaximize());
 
-// ---- 自定义标题栏的窗口控制按钮 ----
-document.getElementById('win-min').addEventListener('click', () => window.api.winMinimize()); // 最小化
-document.getElementById('win-max').addEventListener('click', () => window.api.winMaximize()); // 最大化/还原
-document.getElementById('win-close').addEventListener('click', () => window.api.winClose()); // 关闭（隐藏到托盘）
-window.api.onWinState((st) => { // 最大化状态变化时切换图标
-  const b = document.getElementById('win-max'); // 最大化按钮
-  if (b) b.textContent = st && st.maximized ? '❐' : '□'; // 还原图标 / 最大化图标
+// 窗口重新获得焦点时刷新树：手机端刚推送过来的改动能及时出现
+let focusRefreshTimer = null;
+window.addEventListener('focus', () => {
+  clearTimeout(focusRefreshTimer);
+  focusRefreshTimer = setTimeout(() => {
+    const mask = document.getElementById('modal-mask');
+    if (mask && mask.classList.contains('hidden')) refreshTree();
+  }, 600);
 });
-document.getElementById('titlebar-drag').addEventListener('dblclick', () => window.api.winMaximize()); // 双击拖拽区最大化/还原
 
-// ---- 启动 ----
+// 手机端写入/删除后主进程会推送 tree:changed，这里合并刷新（设置弹窗打开/正在改名时跳过）
+let syncRefreshTimer = null;
+window.api.onTreeChanged(() => {
+  clearTimeout(syncRefreshTimer);
+  syncRefreshTimer = setTimeout(() => {
+    const mask = document.getElementById('modal-mask');
+    if (mask && !mask.classList.contains('hidden')) return; // 设置/确认弹窗打开时不打断
+    if (document.querySelector('#tree input.rename')) return; // 正在行内改名时不打断
+    refreshTree();
+  }, 350);
+});
+
 (async function init() {
-  info = await window.api.appInfo(); // 拉应用信息
-  document.getElementById('app-version').textContent = 'v' + info.version; // 底部状态栏显示版本号
-  updateBase(); // 初始 base 指向笔记本根
-  await initEditor(); // 初始化 Vditor
-  await readyPromise; // 等编辑器就绪
-  await refreshTree(); // 加载文件树
-  await refreshShortcutWarn(); // 检查快捷键是否被占用（占用则显示警示条）
-  const last = localStorage.getItem('lastFile'); // 上次打开的文件
-  if (last) { try { await openFile(last); } catch (e) { localStorage.removeItem('lastFile'); } } // 恢复打开（失败清除记录）
-})(); // 立即执行启动
+  info = await window.api.appInfo();
+  document.getElementById('app-version').textContent = 'v' + info.version;
+  updateBase();
+  await initEditor();
+  await readyPromise;
+  await refreshTree();
+  await refreshShortcutWarn();
+  const last = localStorage.getItem('lastFile');
+  if (last) { try { await openFile(last); } catch (e) { localStorage.removeItem('lastFile'); } }
+})();

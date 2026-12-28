@@ -1,25 +1,24 @@
 ---
-version: 1.37.1
 display_name: SnapMD
 display_name_en: SnapMD
-description_zh: Windows 桌面 Markdown 笔记本：随手捕获，即刻落盘。支持截图、区域录屏、网页剪藏一键进入当前 Markdown；图片/视频离线 OCR 提取文字；选中文字中英互译；数据纯 .md 文件 + assets/ 附件，无数据库、无私有格式。
-description_en: Windows desktop Markdown note-taking app: capture on the fly, save instantly. Screenshot, region screen recording, and web clipping one-click into current Markdown; image/video offline OCR text extraction; Chinese-English translation of selected text; pure .md files + assets/ attachments, no database, no proprietary format.
+description_zh: "Windows 桌面 Markdown 笔记本：随手捕获，即刻落盘。支持截图、区域录屏、网页剪藏、长截图（网页整页）一键进入当前 Markdown；图片/视频离线 OCR 提取文字；选中文字中英互译；数据纯 .md 文件 + assets/ 附件，无数据库、无私有格式。"
+description_en: "Windows desktop Markdown note-taking app: capture on the fly, save instantly. Screenshot, region screen recording, web clipping, and full-page long screenshot one-click into current Markdown; image/video offline OCR text extraction; Chinese-English translation of selected text; pure .md files + assets/ attachments, no database, no proprietary format."
 author: CuillaUI
 homepage: https://cuillaui.github.io/
 ---
-# SnapMD v0.37
+# SnapMD v1.37.42
 
 > Windows 桌面 Markdown 笔记本 —— 随手捕获，即刻落盘。
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue.svg)](https://www.microsoft.com/windows)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Electron](https://img.shields.io/badge/Electron-33-478bf9.svg)](https://www.electronjs.org/)
+[![Electron](https://img.shields.io/badge/Electron-45-478bf9.svg)](https://www.electronjs.org/)
 
-截图、区域录屏、网页剪藏一键进入当前 Markdown；图片/视频离线 OCR 提取文字；选中文字中英互译；最小化后贴边隐藏的玻璃悬浮条随时待命。数据是纯 `.md` 文件 + `assets/` 附件，没有数据库、没有私有格式。
+截图、区域录屏、网页剪藏、长截图（网页整页）一键进入当前 Markdown；图片/视频离线 OCR 提取文字；选中文字中英互译；最小化后贴边隐藏的玻璃悬浮条随时待命。数据是纯 `.md` 文件 + `assets/` 附件，没有数据库、没有私有格式。
 
 ## 为什么做这个
 
-笔记工具很多，但「看到一段有用的东西 → 切到笔记软件 → 新建文件 → 粘贴排版」这条链路太长了。SnapMD 把这条链路压成一个全局快捷键：在任何程序里按 `Ctrl+Shift+A` 拖选一块屏幕，内容就直接出现在你正在写的笔记里。
+笔记工具很多，但「看到一段有用的东西 → 切到笔记软件 → 新建文件 → 粘贴排版」这条链路太长了。SnapMD 把这条链路压成一个全局快捷键：在任何程序里按 `Ctrl+Alt+1` 拖选一块屏幕，内容就直接出现在你正在写的笔记里。
 
 编辑器用 Vditor 即时渲染（类 Typora 所见即所得，写的仍是标准 Markdown）；OCR 走 Windows 原生引擎，离线可用。程序目录与笔记目录完全分离，重装不影响数据。
 
@@ -27,32 +26,51 @@ homepage: https://cuillaui.github.io/
 
 | 方式 | 操作 | 说明 |
 | --- | --- | --- |
-| 源码启动 | `npm install && npm start` | 需 Node.js ≥ 20 |
-| 源码启动器 | 双击项目根 `SnapMD.exe` | 改代码后双击即生效，无需重新打包 |
-| 打包 exe | `npm run pack` → `dist/SnapMD-win32-x64/SnapMD.exe` | 独立运行，无需 Node |
-| 自检 | `npm run check` | 97 项确定性逻辑自检 |
+| 源码启动 | `npm start` | 需 Node.js ≥ 20；Electron 优先用本地 node_modules，未装时回退本机全局安装（不依赖固定路径） |
+| 源码启动器 | 双击项目根 `SnapMD.exe` | 推荐；改代码后双击即生效（先结束驻留托盘的旧实例再全新启动），无需打包、无需 Node |
+| 打包 exe | 先 `npm install` 装回 electron，再 `npm run pack` → `dist/SnapMD-win32-x64/SnapMD.exe` | 仅需要独立分发时才打包；日常用上面两种方式即可 |
+| 一键发行 | `npm run build:win` → `dist/SnapMD-<版本>-Setup.exe`（NSIS 安装版，装到 `%LOCALAPPDATA%\Programs\SnapMD`）+ `dist/SnapMD-win32-x64/`（便携版） | 需要安装版/便携版双形态时用 |
+| 自检 | `npm run check` | 109 项确定性逻辑自检 |
 
 默认笔记目录：`文档/SnapMD/`，可在设置页改到任意文件夹。
 
 ## 功能一览
 
-- **捕获**：全局快捷键区域截图（`Ctrl+Shift+A`，同时写剪贴板）、区域录屏（`Ctrl+Shift+R`，含系统声音）、网页剪藏（`Ctrl+Shift+C`，HTML/链接/纯文本转 Markdown）
-- **编辑**：Vditor 所见即所得、800ms 自动保存、粘贴/拖入图片自动存 `assets/`、选区右键翻译/复制/粘贴、关闭即隐藏到托盘
+- **捕获**：全局快捷键区域截图（`Ctrl+Alt+1`，同时写剪贴板）、区域录屏（`Ctrl+Alt+2`，含系统声音）、网页剪藏（`Ctrl+Alt+3`，HTML/链接/纯文本转 Markdown）、长截图（`Ctrl+Alt+5`，立即打开网址等待 30 秒完全加载后自动下滚到底、整页截图拼接成一张图插入当前文档）
+- **编辑**：Vditor 所见即所得、800ms 自动保存、粘贴/拖入图片自动存 `assets/`、选区右键翻译/复制/粘贴、图片/视频右键另存为、关闭即隐藏到托盘
 - **OCR**：图片、剪藏远程图片、内联图片、录屏画面（ffmpeg 抽帧逐帧识别）、录屏语音（切片后走 API 转写），全部追加为引用块
 - **翻译**：中英自动判向；API 通道走 OpenAI 兼容服务，免费通道走 MyMemory（匿名有日额度）
-- **文件管理**：新建/重命名/删除（进系统回收站）、拖拽归类、路径越界校验、按内容主题 AI 语义分类（无密钥时回退关键词规则）、浏览外部文件夹
-- **悬浮条**：最小化后贴边隐藏，鼠标划过滑出，图标悬停放大，可拖动吸附任意屏幕边
+- **文件管理**：新建/重命名/删除（进系统回收站）、拖拽归类（移动，非复制）、路径越界校验、浏览外部文件夹
+- **多选**：Shift 点击区间多选，批量拖动/删除；冲突副本可一键清理
+- **手机同步**：与鸿蒙版 SnapMD 局域网镜像同步（电脑端「手机端/」⇄ 手机「电脑端/」）
+- **悬浮条**：最小化后贴边隐藏，鼠标划过滑出，图标悬停放大，可拖动吸附任意屏幕边（可在设置页关闭）
 - **视觉**：液态玻璃文件树选中、聚光跟随、边缘流光、设置弹窗原位缩放
 
 ## 界面预览
 
-截图位于 `.screenshots/`，包括主编辑器、设置页、悬浮条、OCR 结果等场景（仓库内保留）。
+界面截图（主编辑器、设置页、悬浮条、OCR 结果等场景）见仓库发布页与商店素材，源码运行后可直接查看实际效果。
+
+## 局域网同步与手机端（鸿蒙）
+
+同 Wi-Fi 下电脑端开启同步服务，手机端（`SnapMD-harmony`）配对后即可双向同步：
+
+| 项目 | 规则 |
+| --- | --- |
+| 目录映射 | 电脑端 `手机端/` = 手机文档投影；手机端 `电脑端/` = 电脑文档投影，结构与源端一致 |
+| 入口 | 电脑端点 📱 查看「手机端」，手机端点 💻 查看「电脑端」；普通文件树不直接显示镜像目录 |
+| 自动同步 | 两端都勾选才自动同步；只开一端不会自动跑 |
+| 写入权限 | 两端都开启：镜像可编辑并回写对方；只开一端：镜像只读，可查看、可「复制到我的文档」 |
+| 删除 | 删除通过墓碑传播，不会复活；冲突副本 `*.conflict-*` 不参与同步 |
+| 清理 | 两端设置里均可「清理冲突副本」，手机端「最近删除」支持单删/全部清空 |
+
+手机端能力：系统离线语音转写、系统离线图片 OCR、长按系统翻译；采集支持相册图片/视频、本地 md/txt 导入、网址摘录。
 
 ## 文档
 
 - [使用说明.md](使用说明.md) —— 第一次启动 → 日常使用 → 设置 → 疑难
-- [HANDOFF.md](HANDOFF.md) —— 跨会话交接、启动器原理、备份约定
-- [CHANGELOG.md](CHANGELOG.md) —— v0.01 起全部版本变更
+- [隐私政策.md](隐私政策.md) —— 数据收集与隐私说明
+
+版本信息以根目录 `VERSION` 文件为准。
 
 详细功能表、技术实现要点、已知限制见本文后半部分。
 
@@ -74,7 +92,6 @@ homepage: https://cuillaui.github.io/
 | 双击启动器 exe | 项目根 `SnapMD.exe` | **源码模式**，改代码后双击即生效，无需重新打包 |
 | 桌面快捷方式 | `桌面\SnapMD.lnk` | 最快，双击即用 |
 | 直接双击 exe | `dist\SnapMD-win32-x64\SnapMD.exe` | 打包版，改代码后需 `npm run pack` 重新打包 |
-| 双击批处理 | 项目根目录 `启动SnapMD.bat` | 源码模式，需已装 Node.js |
 | 命令行 | `npm start` | 开发调试用 |
 
 打包 exe：`npm run pack`（产物输出到 `dist/`）。
@@ -85,10 +102,10 @@ homepage: https://cuillaui.github.io/
 
 | 功能 | 默认快捷键 | 说明 |
 | --- | --- | --- |
-| 区域截图 | `Ctrl+Shift+A` | 拖选区域 → 保存 PNG 到 `assets/` → 插入当前 md；**同时写入系统剪贴板**，可粘贴到其他程序 |
-| 区域录屏 | `Ctrl+Shift+R` | 拖选区域开始录制（含系统声音）→ 再按一次或点状态条「停止」结束 → 保存 webm → 插入当前 md |
-| 网页剪藏 | `Ctrl+Shift+C` | 读取剪贴板（浏览器复制的网页 HTML / 链接 / 纯文本）→ 转 Markdown → 插入当前 md |
-| 显示/隐藏窗口 | `Ctrl+Shift+M` | 窗口切换显隐 |
+| 区域截图 | `Ctrl+Alt+1` | 拖选区域 → 保存 PNG 到 `assets/` → 插入当前 md；**同时写入系统剪贴板**，可粘贴到其他程序 |
+| 区域录屏 | `Ctrl+Alt+2` | 拖选区域开始录制（含系统声音）→ 再按一次或点状态条「停止」结束 → 保存 webm → 插入当前 md |
+| 网页剪藏 | `Ctrl+Alt+3` | 读取剪贴板（浏览器复制的网页 HTML / 链接 / 纯文本）→ 转 Markdown → 插入当前 md |
+| 显示/隐藏窗口 | `Ctrl+Alt+4` | 窗口切换显隐 |
         
 - 触发捕获时**自身窗口会立即隐藏**，避免把自己拍进截图/录像
 - 录制中的状态条设置了内容保护，用户能看到但**不会出现在录制画面里**
@@ -112,6 +129,7 @@ homepage: https://cuillaui.github.io/
 | 粘贴的内联图片（data:）| 同上 | 直接解码识别 |
 | 录屏视频画面 | 右键视频 →「提取画面文字（OCR）」 | ffmpeg 每秒抽 1 帧（上限 300 帧）→ 逐帧 OCR → 相邻重复去重 |
 | 录屏视频语音 | 右键视频 →「转写语音（API）」 | ffmpeg 提取 16k 单声道音轨并按 4 分钟切片 → 百炼走原生多模态接口（其它服务走 `/audio/transcriptions`） |
+| 图片 / 视频另存为 | 右键图片或视频 →「另存为…」 | 系统保存对话框选路径；本地资产直接复制，远程/内联图片自动下载 |
 
 识别结果以引用块（`> 📷 OCR：…`）追加到文档末尾。
 
@@ -134,34 +152,21 @@ homepage: https://cuillaui.github.io/
 | 新建文件夹 | 侧栏 `🗀` 或右键 →「新建文件夹」 |
 | 重命名 | 右键 →「重命名」，行内编辑，回车确认、Esc 取消 |
 | 删除 | 右键 →「删除」，进**系统回收站**可恢复 |
-| 多级归类 | 直接把文件/文件夹拖到目标文件夹上；拖到空白处移到根目录 |
+| 多级归类 | 直接把文件/文件夹拖到目标文件夹上（移动而非复制，正在编辑的文件会自动跟随新路径）；落点按松手位置判定——文件夹行=进该文件夹，文件行=进该文件所在文件夹，文件夹展开区的空白=进该文件夹，全空白=根目录 |
 | 打开 | 单击文件 |
 | **查看本地路径** | 打开文件后顶栏下方显示 `📁 文档位置：<本地实际绝对路径>`，点「打开路径」在资源管理器中打开所在文件夹并高亮该文件（新建文档后即可快速定位） |
 | **打开本地文件夹** | 侧栏 `📂` → 选任意文件夹，可浏览并编辑其中已有的 md；顶部提示条显示路径，「返回我的笔记」退出 |
-| **自动分类** | 侧栏 `🗂` → 按内容把当前目录的 md 归到 图片/视频/语音/文字 四组（**纯视图分组，不移动、不改名、不改路径**） |
 
 - 重名自动加序号（`笔记-1.md`）
 - 禁止把文件夹拖进自己的子文件夹（防循环）
 - 路径越界校验：所有文件操作都限制在当前浏览根目录内
 - 外部文件夹模式下不支持粘贴/上传图片（附件只存笔记库，避免写进别人的目录）
 
-### 内容自动分类（按主题）
+### 内容自动分类（已移除）
 
-对 md 做**内容主题**归类，不是按载体形态。内置类别：
+旧版「自动分类」视图（侧栏 `🗂`，按内容主题/AI 语义分组文档）已整体移除。
 
-`提示词` · `编程代码` · `股票理财` · `娱乐新闻` · `学习考试` · `工作办公` · `生活日常` · `阅读剪藏` · `其他`
-
-- **有 API 密钥时走 AI 语义判断**：模型读文件摘要后归入上述类别之一，能区分「视频提示词」属于提示词而不是视频、能识别股票复盘与娱乐八卦
-- **AI 不可用时自动回退关键词规则**：内置各领域特征词表（标题命中权重高于正文），离线可用；界面会显示实际使用的分类方式与回退原因
-- 每批 15 个文件，结果解析严格只接受内置类别，非法输出会被丢弃并回退
-- 形态（图片/视频/语音/文字）降级为**展示标签**，不再作为分组依据
-
-**自动归类落点**（捕获内容）：
-
-- 没有打开文件时：截图 → `分类/图片/年-月.md`，录屏 → `分类/视频/…`，剪藏 → `分类/文字/…`
-- 正在编辑某篇笔记时：仍插入当前文件，不打断写作
-
-**自动分类视图**（侧栏 `🗂`）：扫描当前目录所有 md 按主题分组展示，顶部摘要显示用的是 AI 还是关键词规则，每项标注判定依据（AI 标记或命中关键词）。点击直接打开原文件——**纯视图分组，不移动、不改名、不写任何文件到你的目录**。
+**捕获落点**：没有打开文件时，截图 / 录屏 / 剪藏统一追加到 `收集箱/年-月-日.md`；正在编辑某篇笔记时仍插入当前文件，不打断写作。
 
 ### 悬浮条（最小化后，玻璃停靠栏）
 
@@ -233,31 +238,30 @@ homepage: https://cuillaui.github.io/
 ```
 src/main/              Electron 主进程
   main.js              窗口/托盘/全局快捷键/IPC 路由/捕获内容编排
-  settings.js          设置持久化与 AI 配置档案（userData/settings.json）
-  store.js             笔记本文件树与文件操作（含路径越界校验）
-  capture.js           desktopCapturer 抓屏 + 区域选择覆盖层 + 裁剪保存 + 写剪贴板
-  record.js            隐藏录制窗口（MediaRecorder）+ 置顶录音状态条
-  clip.js              剪贴板 HTML → Markdown（Turndown + GFM）
+  db.js                数据层：设置持久化 + 笔记本文件树与文件操作（含路径越界校验）
+  capture.js           desktopCapturer 抓屏 + 区域选择覆盖层 + 裁剪保存 + 写剪贴板 + 摘录 + 长截图（自动下滚整页捕获）
+  record.js            隐藏录制窗口（MediaRecorder）+ 置顶录音状态条（并入 capture.js）
+  clip.js              剪贴板 HTML → Markdown（Turndown + GFM，并入 capture.js）
   ocr.js               Windows OCR 调用 + 远程图片下载识别 + ffmpeg 抽帧/音轨提取
   ocr.ps1              WinRT Windows.Media.Ocr 脚本（需 UTF-8 BOM）
   ai.js                翻译双通道 / 模型列表 / 语音转写
+  sync.js              局域网同步服务（电脑端作服务端，PROTO=2 与鸿蒙端字节级兼容）
+  preload-extract.js   摘录页专用 preload（登录会话复用）
 src/renderer/          渲染层
   index.html app.js    主界面：文件树 + Vditor + 右键菜单 + 设置页
   style.css            界面样式
+  theme.js             浅色/深色主题切换
   overlay.html/.js     截图/录屏的区域选择覆盖层
   recorder.html/.js    隐藏录制页（canvas 裁剪选区 + MediaRecorder）
   status.html          录制状态条（红点计时 / 停止按钮）
   floatbar.html        最小化后的贴边悬浮条
 src/preload.js         contextIsolation 下的最小 IPC 白名单（window.api）
 scripts/
-  check.js             核心逻辑自检（97 项）
-  start.js             启动器（清除宿主注入的 ELECTRON_RUN_AS_NODE）
-  pack.js              electron-packager 打包
-  gen-icon.js / gen-ico.js   代码生成应用图标与托盘图标（无第三方依赖）
-  make-shortcut.ps1   创建桌面快捷方式
-  drag-select.ps1 / right-click.ps1 / ctx-ocr.ps1   GUI 自动化验证辅助
-  mock-models-server.js   本地模拟 /models 服务（验证模型下拉用）
-tools/desktop-launcher/  Rust 源码启动器（双击项目根 SnapMD.exe 直接拉源码）
+  check.js             核心逻辑自检（109 项）
+  start.js             启动器（清除宿主注入的 ELECTRON_RUN_AS_NODE； Electron 回退顺序：环境变量 > 本地 > 全局）
+  pack.js              electron-packager 打包（可选，需先 npm install 装回 electron；日常双击根目录 SnapMD.exe 即可，无需打包）
+  build-win-exe.js     Windows 一键发行：`npm run build:win` 产出 NSIS 安装版 + 便携版（复用 electron-packager 与本机 NSIS 缓存）
+tools/desktop-launcher/  Rust 源码启动器（双击项目根 SnapMD.exe 拉源码； Electron 查找顺序：环境变量 SNAPMD_ELECTRON > 本地 node_modules > 本机全局 electron；不依赖 dist）
 assets/                图标
 ```
 
@@ -276,15 +280,15 @@ assets/                图标
 | OCR | PowerShell 5.1 调 WinRT OCR；脚本必须带 UTF-8 BOM（否则被按 GBK 解析报错）；识别后清理汉字/数字间的噪声空格 |
 | 依赖最小化 | 运行时仅 3 个依赖（Vditor / Turndown / turndown-plugin-gfm）；AI 用 Node 原生 `fetch`/`FormData`，无 SDK |
 | 安全 | `contextIsolation: true` + `nodeIntegration: false`，渲染层只能访问 preload 白名单 |
-| 单实例 | `requestSingleInstanceLock`，重复启动唤起已有窗口 |
+| 单实例 | `requestSingleInstanceLock`；启动器双击时先按进程路径精准结束本项目旧实例再全新启动，保证每次双击都是最新代码 |
 
 ## 七、自检与验证
 
 ```bash
-npm run check     # 97 项：文件管理 / 剪藏转换 / 设置与配置档案 / 路径工具 / 截图 DPI 裁剪 / 悬浮条贴边 / 模型列表规范化 / 内容分类 / 外部文件夹浏览 / 选区右键菜单 / Windows OCR 实测
+npm run check     # 109 项：文件管理 / 剪藏转换与摘录头部 / 设置与配置档案 / 路径工具 / 截图 DPI 裁剪 / 悬浮条贴边 / 模型列表规范化 / 收集箱落点 / 选区右键菜单 / 捕获插入链路 / 剪贴板适配 / 媒体另存为 / 拖动移动与拖放落点 / 长截图（网址提取、分段切分、自动下滚与整页捕获链路）/ Windows OCR 实测
 ```
 
-自检覆盖的确定性逻辑：文件树增删改移与越界防护、HTML→GFM 转换、设置往返与向后兼容、DPI 坐标换算、悬浮条贴边与夹紧、模型列表规范化（多格式兼容/去重/排序）、内容形态与主题分类、外部文件夹只读浏览、翻译方向判断（中文占优→译英）、长文本分段（≤450 字符/段）、选区右键菜单三项齐备且无浮动按钮残留、粘贴链路（IPC + preload + 渲染层）、真实图片 OCR（中文/英文/数字）。
+自检覆盖的确定性逻辑：文件树增删改移与越界防护、HTML→GFM 转换、设置往返与向后兼容、DPI 坐标换算、悬浮条贴边与夹紧、模型列表规范化（多格式兼容/去重/排序）、内容形态与主题分类、外部文件夹只读浏览、翻译方向判断（中文占优→译英）、长文本分段（≤450 字符/段）、选区右键菜单三项齐备且无浮动按钮残留、粘贴链路（IPC + preload + 渲染层）、媒体另存为链路（右键项 + IPC + 保存对话框 + 写盘）、真实图片 OCR（中文/英文/数字）。
 
 GUI 交互（拖选截图、录屏、悬浮条、右键菜单）通过系统级鼠标模拟脚本配合日志实测过，详见 `.ai-memory/` 下的工作日志。
 
@@ -296,7 +300,7 @@ GUI 交互（拖选截图、录屏、悬浮条、右键菜单）通过系统级�
 4. OCR 为引擎级能力：英文 `l/I`、`0/O` 等形近字符可能混淆；极小字号识别率下降
 5. 免费翻译通道有每日额度，超额时提示「免费翻译受限」
 6. 剪藏保留远程图片原 URL，不下载到本地（离线后图片不显示）
-7. 未提供安装包（NSIS），交付形式为可直接运行的 exe 目录
+7. 安装版默认装到 `%LOCALAPPDATA%\Programs\SnapMD`（用户级，无需管理员）；便携版整个 `dist\SnapMD-win32-x64` 目录拷到 U 盘即用，同级 `portabledata` 目录存在时设置与同步状态落盘到该目录
 
 ## 九、版本历史
 

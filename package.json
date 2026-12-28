@@ -1,20 +1,24 @@
 {
   "name": "snap-md",
-  "version": "0.37",
-  "description": "Markdown 笔记本：全局快捷键截图/区域录屏/网页剪藏，OCR 提取文字，中英翻译，语音转写",
+  "version": "1.37.42",
+  "description": "Windows 桌面 Markdown 笔记本：随手捕获，即刻落盘。支持截图、区域录屏、网页剪藏一键进入当前 Markdown；图片/视频离线 OCR 提取文字；选中文字中英互译；数据纯 .md 文件 + assets/ 附件，无数据库、无私有格式。",
   "main": "src/main/main.js",
   "scripts": {
     "start": "node scripts/start.js",
     "check": "node scripts/check.js",
-    "pack": "node scripts/pack.js"
+    "pack": "node scripts/pack.js",
+    "build:win": "node scripts/build-win-exe.js"
   },
   "author": "cuillaui",
   "license": "MIT",
+  "homepage": "https://cuillaui.github.io/",
   "devDependencies": {
-    "electron": "^33.0.0",
+    "electron": "^45.8.2",
     "electron-packager": "^17.1.2"
   },
   "dependencies": {
+    "bonjour": "^3.5.1",
+    "qrcode": "^1.5.4",
     "turndown": "^7.2.0",
     "turndown-plugin-gfm": "^1.0.2",
     "vditor": "^3.10.0"

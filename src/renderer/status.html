@@ -1,36 +1,31 @@
-<!DOCTYPE html> <!-- HTML5 文档声明 -->
-<html lang="zh-CN"> <!-- 中文页面 -->
-<head> <!-- 头部 -->
-  <meta charset="UTF-8"> <!-- UTF-8 编码 -->
-  <title>录制中</title> <!-- 页面标题 -->
-  <style> /* 内联样式：录制状态条 */
-    * { margin: 0; padding: 0; box-sizing: border-box; } /* 全局重置 */
-    html, body { background: transparent; overflow: hidden; user-select: none; } /* 透明背景 */
-    #bar { display: flex; align-items: center; gap: 10px; width: 220px; height: 44px; margin: 4px; padding: 0 14px; background: rgba(20,20,24,0.92); border-radius: 10px; color: #fff; font: 14px/1 "Microsoft YaHei", sans-serif; box-shadow: 0 2px 12px rgba(0,0,0,0.4); } /* 深色圆角状态条 */
-    #dot { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; animation: blink 1s infinite; } /* 红点闪烁 */
-    @keyframes blink { 50% { opacity: 0.25; } } /* 闪烁动画 */
-    #time { font-family: Consolas, monospace; min-width: 52px; } /* 等宽计时 */
-    #stop { margin-left: auto; background: #ef4444; border: none; color: #fff; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 13px; } /* 停止按钮 */
-    #stop:hover { background: #dc2626; } /* 悬停加深 */
-  </style> <!-- 样式结束 -->
-</head> <!-- 头部结束 -->
-<body> <!-- 身体 -->
-  <div id="bar"> <!-- 状态条容器 -->
-    <div id="dot"></div> <!-- 录制红点 -->
-    <span>录制中</span> <!-- 状态文案 -->
-    <span id="time">00:00</span> <!-- 计时显示 -->
-    <button id="stop">停止</button> <!-- 停止按钮 -->
-  </div> <!-- 容器结束 -->
-  <script> /* 状态条逻辑：计时 + 停止按钮 */
-    const timeEl = document.getElementById('time'); // 计时元素
-    let sec = 0; // 已录制秒数
-    setInterval(() => { // 每秒刷新
-      sec++; // 秒数递增
-      const m = String(Math.floor(sec / 60)).padStart(2, '0'); // 分钟补零
-      const s = String(sec % 60).padStart(2, '0'); // 秒补零
-      timeEl.textContent = m + ':' + s; // 更新显示
-    }, 1000); // 1 秒间隔
-    document.getElementById('stop').addEventListener('click', () => window.api.requestStop()); // 停止按钮→主进程
-  </script> <!-- 逻辑结束 -->
-</body> <!-- 身体结束 -->
-</html> <!-- 文档结束 -->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>录制中</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { background: transparent; overflow: hidden; user-select: none; }
+    #bar { display: flex; align-items: center; gap: 10px; width: 220px; height: 44px; margin: 4px; padding: 0 14px; background: rgba(20,20,24,0.92); border-radius: 10px; color: #fff; font: 14px/1 "Microsoft YaHei", sans-serif; box-shadow: 0 2px 12px rgba(0,0,0,0.4); }
+    #dot { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; animation: blink 1s infinite; }
+    @keyframes blink { 50% { opacity: 0.25; } }
+    #time { font-family: Consolas, monospace; min-width: 52px; }
+    #stop { margin-left: auto; background: #ef4444; border: none; color: #fff; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+    #stop:hover { background: #dc2626; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <div id="dot"></div>
+    <span>录制中</span>
+    <span id="time">00:00</span>
+    <button id="stop">停止</button>
+  </div>
+  <script>
+    const timeEl = document.getElementById('time');
+    let sec = 0;
+    setInterval(() => { sec++; timeEl.textContent = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0'); }, 1000);
+    document.getElementById('stop').addEventListener('click', () => window.api.requestStop());
+  </script>
+</body>
+</html>
