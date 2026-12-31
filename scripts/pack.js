@@ -21,6 +21,7 @@ packager({ // 执行打包
     /^\/dist/, // 排除打包输出目录自身
     /^\/SnapMD-harmony/, // 排除鸿蒙端源码（含符号链接，打包器在 Windows 无权限重建）
     /^\/SnapMD-android/, // 排除安卓端源码
+    /^\/SnapMD-tauri/, // 排除 Tauri 端源码与 10GB 构建产物，避免误打进 Electron 安装包
     /^\/signing/, // 排除签名材料
     /^\/store-assets/, // 排除商店素材
     /^\/闪记笔记-商店截图/, // 排除商店截图

@@ -446,6 +446,8 @@ function registerIpc() {
   });
   ipcMain.on('app:setCurrentFile', (e, rel) => { currentFile = rel || ''; });
   ipcMain.handle('clipboard:read-text', () => ({ text: clipboard.readText() }));
+  // 系统剪贴板写入：Electron 渲染层 navigator.clipboard.writeText 在 file:// 下不稳，统一由主进程写系统剪贴板
+  ipcMain.handle('clipboard:write-text', (e, text) => { clipboard.writeText(String(text || '')); return { ok: true }; });
   ipcMain.handle('dialog:pickDir', async () => { const r = await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; });
   ipcMain.handle('shortcuts:status', () => shortcutStatus);
   ipcMain.handle('shortcuts:autofix', () => autoFixShortcuts());

@@ -16,4 +16,4 @@ homepage: https://cuillaui.github.io/
 
 Windows 桌面 Markdown 笔记本：随手捕获，即刻落盘。支持截图、区域录屏、网页剪藏一键进入当前 Markdown；图片/视频离线 OCR 提取文字；选中文字中英互译；数据纯 .md 文件 + assets/ 附件，无数据库、无私有格式。
 
-本项目位于 D:\Programs\SnapMD。
+本项目位于仓库根目录（`SnapMD`）。

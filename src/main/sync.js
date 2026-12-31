@@ -314,6 +314,18 @@ function createServer(options) {
         sendJson(res, 409, { ok: false, error: '该文件已在电脑端删除', deleted: true });
         return;
       }
+      // 最后修改为准：电脑端本地文件比手机端上传版本更新时，保留电脑端版本，让手机端下次同步拉取
+      if (incoming > 0) {
+        try {
+          const cur = fs.statSync(abs);
+          const curMtime = Math.round(cur.mtimeMs);
+          if (curMtime > incoming) {
+            req.resume();
+            sendJson(res, 200, { ok: true, skipped: true, mtime: curMtime });
+            return;
+          }
+        } catch (e) { /* 本地不存在则正常写入 */ }
+      }
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       const tmp = abs + '.snapmd-tmp';
       let size = 0;
@@ -332,7 +344,14 @@ function createServer(options) {
         if (mtimeHeader > 0) {
           try { fs.utimesSync(abs, new Date(mtimeHeader), new Date(mtimeHeader)); } catch (e) { }
         }
-        if (incoming > 0 && tomb > 0 && incoming > tomb) { delete deleted[side + '|' + rel]; saveDeleted(); } // 手机端重新编辑过，撤销墓碑
+        if (incoming > 0 && tomb > 0 && incoming > tomb) { // 手机端重新编辑/重建过，撤销自身及上级目录墓碑
+          const parts = rel.split('/');
+          for (let i = parts.length; i >= 1; i--) {
+            const k = side + '|' + parts.slice(0, i).join('/');
+            if ((deleted[k] || 0) > 0 && deleted[k] < incoming) delete deleted[k];
+          }
+          saveDeleted();
+        }
         markOrigin(phys); // 记下来源，供桌面端「来自手机」分类
         notifyChanged(phys); // 通知桌面端刷新文件树
         sendJson(res, 200, { ok: true, size });
@@ -364,6 +383,16 @@ function createServer(options) {
       const abs = path.join(root, phys);
       if (!insideRoot(abs)) { sendJson(res, 403, { ok: false, error: '越界路径' }); return; }
       try { fs.mkdirSync(abs, { recursive: true }); } catch (e) { sendJson(res, 500, { ok: false, error: e.message }); return; }
+      // 手机端重新创建了目录 → 撤销该目录的删除墓碑（手机端调用前已确认不是旧墓碑的残留）
+      if (rel) {
+        let cleared = false;
+        const parts = rel.split('/');
+        for (let i = parts.length; i >= 1; i--) {
+          const k = side + '|' + parts.slice(0, i).join('/');
+          if (deleted[k]) { delete deleted[k]; cleared = true; }
+        }
+        if (cleared) saveDeleted();
+      }
       notifyChanged(phys); // 通知桌面端刷新文件树
       sendJson(res, 200, { ok: true });
       return;

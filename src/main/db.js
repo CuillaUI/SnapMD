@@ -6,7 +6,7 @@ const { app, shell } = require('electron');
 // ---- 设置 ----
 const LEGACY_SHORTCUTS = { shot: 'Ctrl+Shift+A', record: 'Ctrl+Shift+R', clip: 'Ctrl+Shift+C', show: 'Ctrl+Shift+M' };
 const DEFAULTS = {
-  shortcuts: { shot: 'Ctrl+Alt+1', record: 'Ctrl+Alt+2', clip: 'Ctrl+Alt+3', show: 'Ctrl+Alt+4', longshot: 'Ctrl+Alt+5' }, // longshot：长截图（网页整页），顺延到 +5
+  shortcuts: { shot: 'Ctrl+Alt+1', record: 'Ctrl+Alt+2', clip: 'Ctrl+Alt+3', show: 'Ctrl+Alt+5', longshot: 'Ctrl+Alt+4' }, // 显示/隐藏窗口与长截图默认值对换：+4 长截图、+5 显示/隐藏
   notebookDir: '',
   api: { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKey: '', model: 'qwen-plus', asrModel: 'qwen-audio-3.0-asr-flash', translator: 'api' },
   apiProfiles: [],
@@ -18,6 +18,8 @@ function settingsPath() { return path.join(app.getPath('userData'), 'settings.js
 function mergeShortcuts(savedSc) {
   const sc = { ...DEFAULTS.shortcuts, ...(savedSc || {}) };
   for (const k of Object.keys(LEGACY_SHORTCUTS)) if (sc[k] === LEGACY_SHORTCUTS[k]) sc[k] = DEFAULTS.shortcuts[k];
+  // 旧默认值迁移：原 show=+4 / longshot=+5，对换成 show=+5 / longshot=+4；用户自定义组合不动
+  if (sc.show === 'Ctrl+Alt+4' && sc.longshot === 'Ctrl+Alt+5') { sc.show = 'Ctrl+Alt+5'; sc.longshot = 'Ctrl+Alt+4'; }
   return sc;
 }
 function load() {

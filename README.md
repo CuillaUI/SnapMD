@@ -6,13 +6,14 @@ description_en: "Windows desktop Markdown note-taking app: capture on the fly, s
 author: CuillaUI
 homepage: https://cuillaui.github.io/
 ---
-# SnapMD v1.37.42
+# SnapMD v1.37.53
 
 > Windows 桌面 Markdown 笔记本 —— 随手捕获，即刻落盘。
 
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-blue.svg)](https://www.microsoft.com/windows)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Electron](https://img.shields.io/badge/Electron-45-478bf9.svg)](https://www.electronjs.org/)
+[![Tauri](https://img.shields.io/badge/Tauri-2-24c8d8.svg)](https://tauri.app/)
 
 截图、区域录屏、网页剪藏、长截图（网页整页）一键进入当前 Markdown；图片/视频离线 OCR 提取文字；选中文字中英互译；最小化后贴边隐藏的玻璃悬浮条随时待命。数据是纯 `.md` 文件 + `assets/` 附件，没有数据库、没有私有格式。
 
@@ -26,6 +27,7 @@ homepage: https://cuillaui.github.io/
 
 | 方式 | 操作 | 说明 |
 | --- | --- | --- |
+| Tauri 便携版（推荐） | 下载 Release 的 `SnapMD-tauri-1.37.53-portable.exe`，双击即用 | 单文件约 21.5 MB，复用系统 WebView2；录屏与系统音说明见 [便携版说明.md](便携版说明.md) |
 | 源码启动 | `npm start` | 需 Node.js ≥ 20；Electron 优先用本地 node_modules，未装时回退本机全局安装（不依赖固定路径） |
 | 源码启动器 | 双击项目根 `SnapMD.exe` | 推荐；改代码后双击即生效（先结束驻留托盘的旧实例再全新启动），无需打包、无需 Node |
 | 打包 exe | 先 `npm install` 装回 electron，再 `npm run pack` → `dist/SnapMD-win32-x64/SnapMD.exe` | 仅需要独立分发时才打包；日常用上面两种方式即可 |
@@ -67,6 +69,8 @@ homepage: https://cuillaui.github.io/
 
 ## 文档
 
+- [版本总览.md](版本总览.md) —— Electron / Tauri / Android / 鸿蒙各版本与产物索引
+- [便携版说明.md](便携版说明.md) —— Tauri 2 便携版差异与录屏系统音配置
 - [使用说明.md](使用说明.md) —— 第一次启动 → 日常使用 → 设置 → 疑难
 - [隐私政策.md](隐私政策.md) —— 数据收集与隐私说明
 
@@ -240,8 +244,6 @@ src/main/              Electron 主进程
   main.js              窗口/托盘/全局快捷键/IPC 路由/捕获内容编排
   db.js                数据层：设置持久化 + 笔记本文件树与文件操作（含路径越界校验）
   capture.js           desktopCapturer 抓屏 + 区域选择覆盖层 + 裁剪保存 + 写剪贴板 + 摘录 + 长截图（自动下滚整页捕获）
-  record.js            隐藏录制窗口（MediaRecorder）+ 置顶录音状态条（并入 capture.js）
-  clip.js              剪贴板 HTML → Markdown（Turndown + GFM，并入 capture.js）
   ocr.js               Windows OCR 调用 + 远程图片下载识别 + ffmpeg 抽帧/音轨提取
   ocr.ps1              WinRT Windows.Media.Ocr 脚本（需 UTF-8 BOM）
   ai.js                翻译双通道 / 模型列表 / 语音转写
@@ -252,8 +254,8 @@ src/renderer/          渲染层
   style.css            界面样式
   theme.js             浅色/深色主题切换
   overlay.html/.js     截图/录屏的区域选择覆盖层
-  recorder.html/.js    隐藏录制页（canvas 裁剪选区 + MediaRecorder）
-  status.html          录制状态条（红点计时 / 停止按钮）
+   recorder.html/.js    隐藏录制页（canvas 裁剪选区 + MediaRecorder；Electron 版历史遗留）
+   status.html          录制状态条（Electron 版历史遗留，Tauri 版另有居中贴顶样式）
   floatbar.html        最小化后的贴边悬浮条
 src/preload.js         contextIsolation 下的最小 IPC 白名单（window.api）
 scripts/
@@ -304,4 +306,4 @@ GUI 交互（拖选截图、录屏、悬浮条、右键菜单）通过系统级�
 
 ## 九、版本历史
 
-全部版本变更（v0.01 起）见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本 **v1.37.53**；历史变更记录留在本机自用文档，不随公开仓库发布。各平台产物与版本索引见 [版本总览.md](版本总览.md)。

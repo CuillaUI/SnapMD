@@ -1,7 +1,7 @@
 {
   "name": "snap-md",
-  "version": "1.37.42",
-  "description": "Windows 桌面 Markdown 笔记本：随手捕获，即刻落盘。支持截图、区域录屏、网页剪藏一键进入当前 Markdown；图片/视频离线 OCR 提取文字；选中文字中英互译；数据纯 .md 文件 + assets/ 附件，无数据库、无私有格式。",
+  "version": "1.37.53",
+  "description": "Windows 桌面 Markdown 笔记本：随手捕获，即刻落盘。支持截图、区域录屏、网页剪藏、长截图一键进入当前 Markdown；图片/视频离线 OCR 提取文字；选中文字中英互译；数据纯 .md 文件 + assets/ 附件，无数据库、无私有格式。",
   "main": "src/main/main.js",
   "scripts": {
     "start": "node scripts/start.js",

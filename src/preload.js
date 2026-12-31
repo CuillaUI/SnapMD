@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('api', {
   transcribe: (rel) => ipcRenderer.invoke('ocr:transcribe', rel),
   translate: (text) => ipcRenderer.invoke('ai:translate', text),
   clipboardRead: () => ipcRenderer.invoke('clipboard:read-text'),
+  clipboardWrite: (text) => ipcRenderer.invoke('clipboard:write-text', text),
   listModels: (apiCfg) => ipcRenderer.invoke('ai:listModels', apiCfg),
   shot: () => ipcRenderer.send('action:shot'),
   record: () => ipcRenderer.send('action:record'),

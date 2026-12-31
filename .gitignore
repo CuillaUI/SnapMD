@@ -47,3 +47,7 @@ AGC隐私政策填写参考.md
 # CHANGELOG / Handoff 只留本机自用，不进公开仓库（2026-12-29 铁律六.8）
 /CHANGELOG.md
 /HANDOFF.md
+# 源码启动器二进制：由 tools/desktop-launcher 源码重建，不入库
+/SnapMD.exe
+# 自动生成、含本机绝对路径的 NSIS 脚本
+/scripts/installer.nsi

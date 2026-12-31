@@ -15,7 +15,9 @@
   var current = load();
   apply(current);
   if (!document.querySelector('.vditor')) {
-    new MutationObserver(function () { if (document.querySelector('.vditor')) { apply(current); observer.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
+    // 命名 observer：回调里要调用 disconnect，匿名构造无法在回调内引用自身
+    var observer = new MutationObserver(function () { if (document.querySelector('.vditor')) { apply(current); observer.disconnect(); } });
+    observer.observe(document.body, { childList: true, subtree: true });
   }
   mql.addEventListener('change', function () { if (current === 'system') apply('system'); });
   document.querySelectorAll('.theme-btn').forEach(function (btn) {

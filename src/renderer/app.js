@@ -18,6 +18,7 @@ const btnOpenPath = document.getElementById('btn-open-path');
 let info = null, docAbsPath = '', vditor = null, vditorReady = false, readyResolve = null;
 const readyPromise = new Promise((r) => { readyResolve = r; });
 let currentFile = '', expanded = new Set(), saveTimer = null, toastTimer = null, lastInsertFailed = false;
+let lastSavedContent = null; // 上次加载/落盘的正文基线：正文未变不重复写盘，避免刷新 mtime 干扰「最后修改为准」的同步
 const multiSel = new Set(); // 多选中的相对路径（Shift 区间选择）
 let selAnchor = ''; // 区间选的起点
 let modalOkCb = null, promptResolve = null, browseInfo = null, phoneMode = false, treeInd = null;
@@ -58,7 +59,7 @@ async function refreshTree() {
   updateBrowseBar();
   if (phoneMode) { await renderPhoneView(); return; }
   const all = await window.api.tree();
-  const nodes = all.filter((n) => !(n.type === 'dir' && n.rel === '手机端')); // 手机端镜像目录不在普通树里直接显示
+  const nodes = all.filter((n) => !(n.type === 'dir' && n.rel === '手机端')); // 手机端镜像目录不在主文件树直接显示，点 📱 图标后进入手机端视图查看
   treeEl.innerHTML = '';
   await renderRecentFolders();
   treeEl.appendChild(renderNodes(nodes));
@@ -347,6 +348,7 @@ async function openFile(rel) {
   window.api.setCurrentFile(rel);
   updateBase();
   vditor.setValue(content);
+  lastSavedContent = content; // 记录已加载/落盘的正文基线
   if (isMirrorRel(rel) && !mirrorCan) { // 手机端文件夹只读：禁用编辑
     vditor.disabled();
     toast('未开启双边同步：「手机端」文件夹为只读，只能查看或复制');
@@ -377,7 +379,9 @@ async function flushSave() {
   if (isMirrorRel(currentFile) && !mirrorCan) return; // 只读镜像不保存
   try {
     const md = vditor.getValue();
+    if (md === lastSavedContent) return; // 正文未变不重复写盘，避免刷新 mtime 干扰「最后修改为准」的同步
     await window.api.write(currentFile, md);
+    lastSavedContent = md;
     saveStateEl.textContent = '已保存 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
     await syncNameToH1(md);
   } catch (e) { saveStateEl.textContent = '保存失败'; toast('保存失败：' + e.message, 'error'); }
@@ -561,27 +565,47 @@ function parentDir(rel) { return rel.includes('/') ? rel.slice(0, rel.lastIndexO
 function isMirrorRel(rel) { const s = String(rel || ''); return s === '手机端' || s.startsWith('手机端/'); }
 // 只读提示
 function mirrorReadonlyTip() { toast('未开启双边同步：「手机端」文件夹为只读，只能查看或复制', 'error'); }
+// 统一写系统剪贴板：Electron/Tauri 的 WebView 里 navigator.clipboard.writeText 不可靠，必须走主进程/Rust
+async function clipWrite(text) {
+  try { await window.api.clipboardWrite(text); return true; } catch (e) { return false; }
+}
 editorWrap.addEventListener('contextmenu', (e) => {
   const img = e.target.closest('img'), video = e.target.closest('video'), selText = window.getSelection().toString().trim();
-  if (img) {
-    e.preventDefault();
+  e.preventDefault(); // 统一接管编辑器区域的右键，避免浏览器默认菜单与自定义菜单叠出，确保剪切/复制/粘贴都走自定义逻辑
+  if (img) { // 点中图片：增加剪切/复制/粘贴，保留 OCR 与另存为
+    const src = img.getAttribute('src') || '';
+    const md = `![图片](${src})`;
     showCtxMenu(e.clientX, e.clientY, [
+      { label: '✂️ 剪切', fn: async () => { if (!(await clipWrite(md))) return toast('剪切失败', 'error'); img.remove(); scheduleSave(); toast('已剪切'); } },
+      { label: '📋 复制', fn: async () => { if (!(await clipWrite(md))) return toast('复制失败', 'error'); toast('已复制'); } },
+      { label: '📥 粘贴', fn: doPaste },
+      { sep: true },
       { label: '📷 提取文字（OCR）', fn: () => ocrImg(img) },
-      { label: '💾 另存为…', fn: () => saveMediaAs(img.getAttribute('src') || '', 'image') }
+      { label: '💾 另存为…', fn: () => saveMediaAs(src, 'image') }
     ]);
-  } else if (video) {
-    e.preventDefault();
+  } else if (video) { // 点中视频：增加剪切/复制/粘贴，保留画面 OCR、语音转写与另存为
+    const src = video.getAttribute('src') || '';
+    const md = `<video controls src="${src}"></video>`;
     showCtxMenu(e.clientX, e.clientY, [
+      { label: '✂️ 剪切', fn: async () => { if (!(await clipWrite(md))) return toast('剪切失败', 'error'); video.remove(); scheduleSave(); toast('已剪切'); } },
+      { label: '📋 复制', fn: async () => { if (!(await clipWrite(md))) return toast('复制失败', 'error'); toast('已复制'); } },
+      { label: '📥 粘贴', fn: doPaste },
+      { sep: true },
       { label: '🎬 提取画面文字（OCR）', fn: () => ocrVideo(video) },
       { label: '🎙️ 转写语音（API）', fn: () => transcribeVideo(video) },
-      { label: '💾 另存为…', fn: () => saveMediaAs(video.getAttribute('src') || '', 'video') }
+      { label: '💾 另存为…', fn: () => saveMediaAs(src, 'video') }
     ]);
-  } else if (selText) {
-    e.preventDefault();
+  } else if (selText) { // 有选中文本：剪切、复制、粘贴、翻译，顺序与常见编辑器一致
     showCtxMenu(e.clientX, e.clientY, [
-      { label: '🌐 中英互译', fn: doTranslate },
+      { label: '✂️ 剪切', fn: doCut }, // 新增：选中文字剪切到系统剪贴板并从文档中删除
       { label: '📋 复制', fn: doCopy },
-      { label: '📥 粘贴', fn: doPaste }
+      { label: '📥 粘贴', fn: doPaste },
+      { sep: true },
+      { label: '🌐 中英互译', fn: doTranslate }
+    ]);
+  } else { // 未选中文本（点编辑器空白处）：只保留粘贴，让剪贴板内容可落入光标处
+    showCtxMenu(e.clientX, e.clientY, [
+      { label: '📥 粘贴', fn: doPaste } // 无选区时不提供剪切/复制，只有粘贴可用
     ]);
   }
 });
@@ -637,22 +661,38 @@ async function doTranslate() {
   appendToDoc('\n\n原文：\n' + text + '\n\n> 🌐 译文：' + r.text.replace(/\n/g, '\n> ') + '\n');
   scheduleSave(); toast('翻译已插入');
 }
-function doCopy() {
+async function doCopy() {
   const text = window.getSelection().toString();
   if (!text) { toast('请先选中要复制的文本', 'error'); return; }
-  let ok = false;
-  try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
-  if (ok) { toast('已复制'); return; }
-  navigator.clipboard.writeText(text).then(() => toast('已复制')).catch(() => toast('复制失败', 'error'));
+  if (!(await clipWrite(text))) return toast('复制失败', 'error');
+  toast('已复制');
 }
+async function doCut() { // 剪切：先把选中文字写入系统剪贴板，再删除选区，剪贴板写入失败则不删除
+  const sel = window.getSelection();
+  const text = sel.toString();
+  if (!text.trim()) { toast('请先选中要剪切的文本', 'error'); return; }
+  if (!(await clipWrite(text))) return toast('剪切失败', 'error');
+  try { sel.deleteFromContent(); } catch (err) { document.execCommand('delete'); }
+  scheduleSave(); toast('已剪切');
+}
+
 async function doPaste() {
-  const r = await window.api.clipboardRead();
-  if (!r || !r.text) { toast('剪贴板没有文本内容', 'error'); return; }
+  let text = '';
+  try { const r = await window.api.clipboardRead(); if (r && r.text) text = r.text; } catch (e) { /* 回退下方 */ }
+  if (!text) { try { text = await navigator.clipboard.readText(); } catch (e) { /* 无权限 */ } }
+  if (!text) { toast('剪贴板没有文本内容', 'error'); return; }
   const before = vditor.getValue().length;
-  vditor.insertValue(r.text);
-  if (vditor.getValue().length === before) appendToDoc(r.text);
+  vditor.insertValue(text);
+  if (vditor.getValue().length === before) appendToDoc(text);
   scheduleSave(); toast('已粘贴');
 }
+// Ctrl+V 粘贴：只在编辑器区域内接管，避免劫持输入框
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+    const active = document.activeElement;
+    if (active && editorWrap.contains(active)) { e.preventDefault(); doPaste(); }
+  }
+});
 
 async function newFile(dir) {
   const name = await promptModal('新建 md 文件', '未命名', '输入文件名（无需扩展名）');
@@ -784,10 +824,19 @@ async function openSettings(triggerEl) {
   let cc = 0; // 冲突副本数量
   try { cc = await window.api.conflictCount(); } catch (e) { cc = 0; }
   const body =
-    '<div class="section-title" style="margin-top:0;border-top:none;padding-top:0">全局快捷键（点击输入框后按组合键，Backspace 清除禁用）</div>' +
-    shortcutField('shot', '截图', sc.shot) + shortcutField('record', '录制屏幕（录制中再按停止）', sc.record) +
-    shortcutField('clip', '摘录网址', sc.clip) + shortcutField('longshot', '长截图（网页整页）', sc.longshot) +
-    shortcutField('show', '显示/隐藏主窗口', sc.show) +
+    '<div class="section-title" style="margin-top:0;border-top:none;padding-top:0">全局快捷键</div>' +
+    '<div class="field"><div class="row sc-row">' +
+      '<select id="sc-action" class="prof-select" aria-label="快捷键动作">' +
+        '<option value="shot">截图</option>' +
+        '<option value="record">录制屏幕（录制中再按停止）</option>' +
+        '<option value="clip">摘录网址</option>' +
+        '<option value="longshot">长截图（网页整页）</option>' +
+        '<option value="show">显示/隐藏主窗口</option>' +
+      '</select>' +
+      '<select id="sc-combo" class="prof-select" aria-label="快捷键组合">' +
+        SHORTCUT_OPTIONS.map(([v, label]) => '<option value="' + esc(v) + '">' + esc(label) + '</option>').join('') +
+      '</select>' +
+    '</div><div class="hint shortcut-state" data-key=""></div></div>' +
     '<div class="section-title">悬浮窗</div>' +
     '<div class="field"><label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#374151"><input type="checkbox" id="set-floatbar"' + (s.floatbar !== false ? ' checked' : '') + '>最小化主窗口时在屏幕边缘显示悬浮操作条</label><div class="hint">关闭后最小化只隐藏到托盘，用托盘菜单或「显示/隐藏」快捷键唤回</div></div>' +
     '<div class="section-title">局域网同步（手机连同一 Wi-Fi）</div>' +
@@ -819,7 +868,7 @@ async function openSettings(triggerEl) {
   showModal('设置', body, async () => {
     const dirVal = val('set-dir');
     const ns = {
-      shortcuts: { shot: val('sc-shot'), record: val('sc-record'), clip: val('sc-clip'), longshot: val('sc-longshot'), show: val('sc-show') },
+      shortcuts: Object.assign({}, sc, { [val('sc-action')]: val('sc-combo') }), // 只改当前选中的动作，其余沿用原值
       floatbar: document.getElementById('set-floatbar').checked,
       notebookDir: (!s.notebookDir && dirVal === info.notebookDir) ? '' : dirVal,
       api: { baseUrl: val('set-base'), apiKey: val('set-key'), model: val('set-model'), asrModel: val('set-asr'), translator: (document.querySelector('input[name="tr-mode"]:checked') || {}).value || 'api' },
@@ -831,21 +880,16 @@ async function openSettings(triggerEl) {
     await refreshShortcutWarn();
     toast('设置已保存，快捷键已生效');
   }, triggerEl);
-  await refreshShortcutStates();
-  for (const inp of modalBody.querySelectorAll('.shortcut')) {
-    inp.addEventListener('keydown', (e) => {
-      e.preventDefault();
-      if (e.key === 'Escape') { inp.blur(); return; }
-      if (e.key === 'Backspace' || e.key === 'Delete') { inp.value = ''; return; }
-      if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
-      const parts = [];
-      if (e.ctrlKey) parts.push('Ctrl');
-      if (e.altKey) parts.push('Alt');
-      if (e.shiftKey) parts.push('Shift');
-      parts.push(e.key.length === 1 ? e.key.toUpperCase() : e.key);
-      inp.value = parts.join('+');
-    });
-  }
+  // 快捷键下拉联动：选动作→带出当前组合，选组合→即时显示生效状态
+  const scAction = document.getElementById('sc-action'), scCombo = document.getElementById('sc-combo');
+  const syncScCombo = () => { scCombo.value = sc[scAction.value] || ''; refreshShortcutStates(); };
+  scAction.addEventListener('change', syncScCombo);
+  scCombo.addEventListener('change', () => {
+    const node = modalBody.querySelector('.shortcut-state');
+    if (node) node.dataset.key = scAction.value;
+    refreshShortcutStates();
+  });
+  syncScCombo();
   document.getElementById('pick-dir').addEventListener('click', async () => { const d = await window.api.pickDir(); if (d) document.getElementById('set-dir').value = d; });
   // 摘录登录：打开共用会话的登录窗口，登录后摘录自动带上登录状态
   document.getElementById('btn-login-site').addEventListener('click', async () => {
@@ -995,8 +1039,9 @@ async function openSettings(triggerEl) {
     toast('已删除配置');
   });
 }
-function shortcutField(key, label, value) { return '<div class="field"><label>' + label + '</label><input type="text" class="shortcut" id="sc-' + key + '" value="' + esc(value || '') + '" readonly placeholder="点击后按下组合键"><div class="hint shortcut-state" data-key="' + key + '"></div></div>'; }
-const SHORTCUT_LABELS = { shot: '截图', record: '录屏', clip: '摘录', show: '显示/隐藏窗口' };
+// 快捷键下拉选项：空 = 禁用，Ctrl+Alt+1..5 覆盖五个动作，避免 5 个输入框占用过多设置页空间
+const SHORTCUT_OPTIONS = [['', '禁用'], ['Ctrl+Alt+1', 'Ctrl + Alt + 1'], ['Ctrl+Alt+2', 'Ctrl + Alt + 2'], ['Ctrl+Alt+3', 'Ctrl + Alt + 3'], ['Ctrl+Alt+4', 'Ctrl + Alt + 4'], ['Ctrl+Alt+5', 'Ctrl + Alt + 5']];
+const SHORTCUT_LABELS = { shot: '截图', record: '录屏', clip: '摘录', longshot: '长截图', show: '显示/隐藏窗口' };
 async function refreshShortcutWarn() {
   const el = document.getElementById('shortcut-warn');
   if (!el) return;
@@ -1021,9 +1066,11 @@ async function refreshShortcutStates() {
   let st;
   try { st = await window.api.shortcutStatus(); } catch (e) { return; }
   for (const node of document.querySelectorAll('.shortcut-state')) {
-    const key = node.dataset.key, v = st && st[key];
+    const act = document.getElementById('sc-action');
+    const key = (node.dataset.key || (act && act.value)) || '';
+    const v = st && st[key];
     if (!v) { node.textContent = ''; continue; }
-    node.textContent = v.disabled ? '已禁用（不注册）' : (v.ok ? '✓ 已生效（若按下无反应，多为被带键盘钩子的软件拦截，如电脑管家的圈选/其它截图工具，换一个组合即可）' : '✗ 被其它软件占用，按下不会触发');
+    node.textContent = v.disabled ? '已禁用（不注册）' : (v.ok ? '✓ 已生效' : '✗ 被其它软件占用，按下不会触发');
     node.style.color = v.disabled ? '#9ca3af' : (v.ok ? '#059669' : '#dc2626');
   }
 }
@@ -1105,13 +1152,25 @@ window.addEventListener('focus', () => {
 
 // 手机端写入/删除后主进程会推送 tree:changed，这里合并刷新（设置弹窗打开/正在改名时跳过）
 let syncRefreshTimer = null;
+async function reloadCurrentIfRemoteChanged() { // 远端更新了当前打开的文档时同步刷新编辑器
+  if (!currentFile || !vditorReady) return;
+  try {
+    if (vditor.getValue() !== lastSavedContent) return; // 本地有未保存改动：保留本地编辑，稍后自动保存上传
+    const content = await window.api.read(currentFile);
+    if (content === lastSavedContent) return;
+    vditor.setValue(content);
+    lastSavedContent = content;
+    saveStateEl.textContent = '';
+  } catch (e) { /* 文件被删除/改名时忽略 */ }
+}
 window.api.onTreeChanged(() => {
   clearTimeout(syncRefreshTimer);
-  syncRefreshTimer = setTimeout(() => {
+  syncRefreshTimer = setTimeout(async () => {
     const mask = document.getElementById('modal-mask');
     if (mask && !mask.classList.contains('hidden')) return; // 设置/确认弹窗打开时不打断
     if (document.querySelector('#tree input.rename')) return; // 正在行内改名时不打断
-    refreshTree();
+    await refreshTree();
+    await reloadCurrentIfRemoteChanged();
   }, 350);
 });
 

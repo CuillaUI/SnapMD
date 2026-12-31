@@ -83,7 +83,7 @@ assert(settings.load().shortcuts.shot === 'Alt+S', '设置保存后读回一致'
 const cur = settings.load();
 settings.save(Object.assign({}, cur, { shortcuts: Object.assign({}, settings.LEGACY_SHORTCUTS) }));
 const migrated = settings.load().shortcuts;
-assert(migrated.shot === 'Ctrl+Alt+1' && migrated.record === 'Ctrl+Alt+2' && migrated.clip === 'Ctrl+Alt+3' && migrated.show === 'Ctrl+Alt+4', '旧默认快捷键自动迁移到新默认');
+assert(migrated.shot === 'Ctrl+Alt+1' && migrated.record === 'Ctrl+Alt+2' && migrated.clip === 'Ctrl+Alt+3' && migrated.show === settings.DEFAULTS.shortcuts.show, '旧默认快捷键自动迁移到新默认');
 settings.save(Object.assign({}, cur, { shortcuts: { shot: 'Alt+S', record: settings.LEGACY_SHORTCUTS.record, clip: settings.DEFAULTS.shortcuts.clip, show: settings.DEFAULTS.shortcuts.show } }));
 const mixed = settings.load().shortcuts;
 assert(mixed.shot === 'Alt+S' && mixed.record === 'Ctrl+Alt+2', '手动改过的键保留，仅旧默认键迁移');
@@ -200,7 +200,7 @@ assert(/typeof clipboard\.writeImage === 'function'/.test(mainSrc) || /typeof cl
 
 // ---- 18. 长截图（网页整页）----
 console.log('[18] 长截图');
-assert(settings.DEFAULTS.shortcuts.longshot === 'Ctrl+Alt+5', '长截图默认快捷键 Ctrl+Alt+5');
+assert(settings.DEFAULTS.shortcuts.longshot === 'Ctrl+Alt+4', '长截图默认快捷键 Ctrl+Alt+4');
 assert(capture.urlFromText('看这篇 https://example.com/a?b=1 谢谢') === 'https://example.com/a?b=1', '从文本提取网址');
 assert(capture.urlFromText('标题（https://a.com/x）。') === 'https://a.com/x', '提取网址并去掉尾部中文括号');
 assert(capture.urlFromText('没有网址的普通文本') === '', '无网址文本返回空串');
@@ -215,7 +215,7 @@ assert(/action:longshot/.test(mainSrc) && /web:longshot/.test(mainSrc) && /doLon
 assert(/longshot: doLongShot/.test(mainSrc), '全局快捷键注册长截图动作');
 assert(/长截图（网页整页）/.test(mainSrc), '托盘菜单含长截图入口');
 assert(/longShotUrl/.test(preloadSrc) && /onOpenLongshot/.test(preloadSrc) && /longShotFromPrompt/.test(appSrc), '渲染层长截图链路（preload + 弹窗流程）');
-assert(/sc-longshot/.test(appSrc) && /btn-longshot/.test(htmlSrc), '设置页快捷键项与工具栏按钮齐备');
+assert(/sc-action/.test(appSrc) && /btn-longshot/.test(htmlSrc), '设置页快捷键项与工具栏按钮齐备');
 assert(/id="longshot"/.test(fs.readFileSync(path.join(projRoot, 'src', 'renderer', 'floatbar.html'), 'utf-8')), '悬浮条含长截图按钮');
 assert(/function stitchSegments[\s\S]{0,600}createFromBitmap/.test(capSrc) && /stitchSegments\(imgs\)/.test(capSrc), '多段截图像素拼接为一张整图');
 assert(/LS_DELAY_MS = 30000/.test(capSrc), '长截图等待 30 秒常量（capture）');

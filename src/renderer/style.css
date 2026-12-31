@@ -149,6 +149,7 @@ body { font-family: var(--font-sans); background: var(--paper); color: var(--ink
 #modal-body .hint { font-size: 12px; color: var(--ink-4); margin-top: 3px; }
 #modal-body .row { display: flex; gap: 8px; }
 #modal-body .row input { flex: 1; }
+#modal-body .sc-row .prof-select { min-width: 0; width: 50%; }
 #modal-body .pick-btn { border: 1px solid var(--line); background: var(--paper); border-radius: 9px; padding: 0 12px; cursor: pointer; font-size: 13px; color: var(--ink-2); }
 #modal-body .pick-btn:hover { background: var(--paper-2); }
 #modal-body .prof-select { flex: 1; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; font-size: 14px; background: var(--paper); color: var(--ink); }

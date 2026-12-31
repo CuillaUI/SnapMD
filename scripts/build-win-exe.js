@@ -53,6 +53,7 @@ async function main() {
     '!include "MUI2.nsh"', // 现代界面
     '!include "x64.nsh"', // 64 位宏
     'Unicode true', // 支持中文
+    'SetCompressor /SOLID zlib', // 改用 zlib solid：NSIS 3.04 的 lzma 在 160MB 大包上会触发 mmapping datablock 编译错误
     'Name "SnapMD"', // 安装程序名
     'OutFile "' + setupExe.replace(/\\/g, '/') + '"', // 输出安装版 exe
     'InstallDir "$LOCALAPPDATA\\Programs\\SnapMD"', // 默认用户目录安装，无需管理员
